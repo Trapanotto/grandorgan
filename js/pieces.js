@@ -27,15 +27,35 @@
 //   bpm, tempo             crotchets per minute; tempo = { key: bpm | [bpmFrom, bpmTo] } where key is
 //                          'bar' or 'bar:at' (at = offset in units). A number holds from there on; an
 //                          array is a linear ritardando/accelerando up to the next tempo key.
-//   holds                  optional { 'bar:at': seconds } — fermatas / breaths: that much time is
-//                          inserted at the written position (notes sounding across or ending there
-//                          are held longer, everything later moves on). Written values stay untouched.
-//   maxGap                 optional cap (s) for the articulation gap before a note's end
+//   marks                  optional [{ bar, at?, bpm, label }] — the base tempo of each passage. Every
+//                          mark also acts as a tempo key (unless one exists there); every tempo key is
+//                          read as a deviation from the mark it lies in (see options.freedom).
+//   tempoMax               optional upper bound for tempo keys in checkPiece (default tempoRange[1])
+//   holds                  optional { 'bar:at': seconds } — fermatas: that much time is inserted at the
+//                          written position (notes sounding across or ending there are held longer,
+//                          everything later moves on). Written values stay untouched.
+//   breaths                optional { 'bar:at': seconds } — like holds, but notes ENDING there stop on
+//                          time: the inserted time is silence for them (notes across are held)
+//   entries                optional [{ at, breath?, first?, len? }] — fugue entries: a breath (s) at `at`
+//                          and a hold of `first` s after the first `len` units (default 3) of the entry
+//   agogic                 optional [{ from, to, every?, len?, depth }] — inside [from, to) the first
+//                          `len` units (default 3) of every `every`-unit group (default 12, counted from
+//                          `from`) are stretched by `depth` (fraction, e.g. 0.04 = 4 % of their length)
+//   art, maxGap, minGap    optional defaults for the articulation: a note sounds `art` of its written
+//                          length, the gap before its end clamped to [minGap, maxGap] s (defaults: voice
+//                          art or 0.97, Infinity, 0.025)
+//   articulation           optional [{ from, to, voice?, art?, maxGap?, minGap? }] per-range overrides by
+//                          note onset (from inclusive, to exclusive; 'bar' | 'bar:at'); voice = 'pedal',
+//                          'manuals' or a substring of a voice name; the LAST matching range wins
 //   ornament               optional { mordent: s, trill: s } speeds for {m:…} / {t:…}
 //   arpeggios              optional [{ bar, at, step }] — manual notes starting there are rolled
 //                          upwards across all voices, `step` seconds apart (end times unchanged)
+//   humanize               optional { jitter: s, spread: s, spreadMax?: s } — deterministic onset variance
+//                          and a slight bottom-up roll of chords (≥ 3 notes); end times unchanged
+//   expression             optional { ranges: [[fromBar, toBar]], depth } — generic tempo arch per
+//                          silence-bounded phrase without explicit tempo keys (older pieces; may also
+//                          carry the humanize fields jitter / spread)
 //   sections               optional [{ title, bar, at? }]; compilePiece returns them with `time` (s)
-//                          and also fills `time` in place
 //   tempoRange             [lo, hi] plausible main tempo (sanity check)
 //   scale, accidentals     allowed pitch classes; accidentals = { pc: 'reason' } deliberate chromatics
 //   form                   [{ from, to, reg? }] bars to play in order (repeats = listed twice)
@@ -45,8 +65,18 @@
 //   voices                 [{ name, manual, from?, art?, melody?, manualFrom?: { 'bar' | 'bar:at': manual }, bars }]
 // Unisons: when two voices meet on the same key of the same manual, the compiler plays the key
 // once (same onset: one note to the later end; otherwise the held note is re-struck).
+// Every sounding note lasts at least 40 ms.
 //
-// compilePiece(def) -> { score, duration, sections, timeAt(bar, at) }  (timeAt: written position -> s)
+// compilePiece(def, options?) -> { score, duration, sections, marks, timeAt(bar, at), timeAtPos(p),
+//                                  positionAt(s) -> { p, bar, at }, options, unisons }
+//   timeAt: written position -> s; timeAtPos: played position (units from the start) -> s;
+//   positionAt: s -> played/written position (inside a fermata: its position) — used to continue at
+//   the same musical place after re-compiling with other options.
+//   options = { tempo: 0.5…1.3 (scales every tempo; holds / breaths shrink accordingly),
+//               freedom: 0…1.5 (scales every tempo key's deviation from its mark, holds, breaths,
+//                               entries, agogics and the arpeggio roll; 0 = metronomic per mark),
+//               articulation: 0…2 (scales the articulation gaps; 0 = legato, 2 = clearly detached) }
+//   Defaults 1 / 1 / 1 = the performance written in the data. The definition is never modified.
 
 import { STOPS, COUPLERS, ACCESSORIES } from './stoplist.js';
 
@@ -107,20 +137,24 @@ const rests = (n) => Array.from({ length: n }, () => 'r:48');
 //   same source. Voices: RH/LH = the source's two voices per staff (a few bars need a second lane
 //   for inner polyphony: names with "(b)"), pedal at written pitch.
 //   LIBERTIES (performance only, the written notes are unchanged):
-//   - tempo map and fermata/breath holds (`tempo`, `holds`): Adagio ♩=50, Prestissimo ♩=80,
-//     bars 12–15 ♩=72, 16–21 ♩=56/52, Prestissimo ♩=80, closing chords ♩=56→40, Fuge ♩=80,
-//     Recitativo ♩=60, Adagissimo ♩=32, Presto ♩=72, Adagio ♩=40 – Vivace ♩=66, Molto adagio ♩=30→26, last bar ♩=28;
-//     holds at the source's fermatas plus one breath before the fugue subject (bar 30, beat 3).
+//   - interpretation (`marks`, `tempo`, `holds`, `breaths`, `entries`, `agogic`, `articulation`,
+//     `changes`): a free, rhetorical reading shaped passage by passage (see the commented data in
+//     BWV565) — Adagio ♩=40 with the opening calls after the first demo's proportions, Prestissimo
+//     ♩≈88/92 in waves, Fuga ♩=76 with breathing entries, sequences pressing on and cadences
+//     broadening, Recitativo ♩≈66, Adagissimo ♩≈38, Presto ♩≈70, Vivace ♩≈76, Molto adagio ♩≈32;
+//     holds at the source's fermatas plus breaths at cadences, manual changes and before the fugue.
 //   - ornaments realised: the six opening \prall signs as mordents a–g–a (as organists play them);
 //     tr. bar 11 (f′–g′), trill spans bars 87–88 (g′–a♭′) and 88–90 (g′′–a♭′′), upper-note start.
 //   - the arpeggio sign bar 2 (diminished chord c♯–e–g–b♭–c♯′–e′) rolled upwards.
 //   - manuals: everything on the Great (II) except the traditional echoes on the Choir (I):
 //     bars 6–7 (the repeat of the Prestissimo figure of bars 4–5, from the up-beat c♯ of bar 5) and
-//     bars 64–65 in the fugue (the literal repeat of bars 62–63). Pedal on the Pedal (no change).
+//     bars 64–65 in the fugue (the literal repeat of bars 62–63), and the long manual episode of the
+//     fugue (73:24–84) on the Swell (III). Pedal on the Pedal (no change).
 //   - unisons between voices on one manual are played once (see compiler); registration changes.
 //   - the source spells "Adagio Vivave" (bar 136): read as Adagio – Vivace.
 // ---------------------------------------------------------------------------
-const ECHO = { 1: 1, '5:45': 0, '7:45': 1, 64: 0, 66: 1 }; // keyboard voices: Great, echoes on the Choir
+// keyboard voices: Great; echoes on the Choir (bars 6–7, 64–65); the manual episode 73:24–84 on the Swell
+const ECHO = { 1: 1, '5:45': 0, '7:45': 1, 64: 0, 66: 1, '73:24': 2, 85: 1 };
 
 const BWV565 = {
   id: 'bwv565', composer: 'J. S. Bach', dates: '1685–1750',
@@ -132,97 +166,310 @@ const BWV565 = {
     credit: 'Mutopia Project, „Toccata and Fugue in D Minor“ BWV 565 (Mutopia-2011/09/11-1780), LilyPond-Satz nach der Bach-Gesellschaft-Ausgabe 1867',
     short: 'Mutopia Project (gemeinfrei)',
   },
-  key: 'd-Moll', unit: 1 / 12, meter: 48, bpm: 64, tempoRange: [56, 88],
+  key: 'd-Moll', unit: 1 / 12, meter: 48, bpm: 76, tempoRange: [56, 88], tempoMax: 200,
   sections: [{ title: 'Toccata', bar: 1 }, { title: 'Fuge', bar: 30, at: 24 }, { title: 'Schluss', bar: 127 }],
+  // ---- INTERPRETATION ------------------------------------------------------------------------
+  // Reading: vital and rhetorical rather than slow — clear rhythmic profile, runs at a playable
+  // virtuoso speed (≈ 90–140 ms per note), proportionate fermatas (≈ 1.2–1.8 s) and breaths
+  // (0.2–0.6 s), shaping by direction: runs surge towards their goal, weight and a tiny delay on
+  // the arrival, broadening into cadences. Bars 1–3 follow the proportions of the first 30-second
+  // demo (buildDemoScore in interaction.js), about 10 % more spacious.
+  // Times in the comments are for the default options (tempo 100 %, Freiheit 100 %).
+  // Seconds per unit = 5 / bpm (12 units = crotchet). To adjust a passage, change its keys here.
+  //
+  // marks: the passages' base tempi. "Freiheit 0 %" plays every passage at exactly this tempo
+  // (no holds, no breaths, no agogics); every tempo key below is a deviation from its mark.
+  marks: [
+    { bar: 1, bpm: 40, label: 'Adagio' },
+    { bar: 3, at: 45, bpm: 88, label: 'Prestissimo' },
+    { bar: 10, at: 24, bpm: 40, label: 'Adagio · Orgelpunkt' },
+    { bar: 12, at: 12, bpm: 104, label: 'Repetitionen über a′' },
+    { bar: 16, bpm: 60, label: 'Figuren mit Pedal' },
+    { bar: 22, at: 24, bpm: 92, label: 'Prestissimo' },
+    { bar: 27, at: 24, bpm: 42, label: 'Schlussakkorde' },
+    { bar: 30, at: 24, bpm: 76, label: 'Fuga' },
+    { bar: 127, at: 24, bpm: 66, label: 'Recitativo' },
+    { bar: 130, bpm: 38, label: 'Adagissimo' },
+    { bar: 133, at: 24, bpm: 70, label: 'Presto' },
+    { bar: 136, at: 36, bpm: 40, label: 'Adagio' },
+    { bar: 137, bpm: 76, label: 'Vivace' },
+    { bar: 141, bpm: 32, label: 'Molto adagio' },
+  ],
   tempo: {
-    1: 40, //                Adagio (broad, cathedral-style reading)
-    // the three opening calls: the run starts hesitantly, gathers, and broadens into its last two notes
-    '1:7.5': [19, 25], '1:10.5': [17, 12], '1:12': 13, '1:15': 40,
-    '1:31.5': [22, 17], '1:36': 13, '1:39': 40,
-    '2:0': 36, '2:7.5': [17, 23], '2:10.5': [15, 10.5], '2:12': 11.5, '2:15': 40,
-    '2:24': 30, //           pedal D alone
-    '2:36': 25, //           diminished chord built up over the pedal
-    '3:12': [25, 21], //     resolution
-    '3:24': 56, '3:45': 46,
-    4: [42, 62], '4:18': [54, 42], '4:24': [48, 62], '4:42': [54, 40], 5: 58, // Prestissimo: each wave gathers and settles
-    11: [58, 40], //         cadence into the fermata of bar 12
-    '12:12': 54, //          semiquavers over the repeated a′
-    16: 42, //               figures with demisemiquavers
-    18: 40, '21:24': [40, 30],
-    '22:24': 58, //          Prestissimo (triplets)
-    '27:24': 40, 28: 36, 29: [36, 24], //  closing chords of the Toccata
-    '30:24': 64, //          Fuge
-    126: [64, 42],
-    '127:24': 44, //         Recitativo
-    130: 26, //              Adagissimo
-    '133:24': 54, //         Presto
-    '136:36': 32, //         Adagio
-    137: 50, 140: [50, 34], // Vivace
-    141: 22, 142: [22, 17], 143: 18, // Molto adagio
+    // ======== TOCCATA ========
+    // bars 1–3, the three calls (reference: old demo; target times in brackets)
+    1: 40, //           call 1: mordent a–g–a (0.11 s each), A quaver + hold → 1.85 s [1.77]
+    '1:6': 22.7, //     breath 0.33 s [0.30]
+    '1:7.5': 27.8, //   g f e d: 0.135 s each [0.13]
+    '1:10.5': 39.5, //  c♯ (leading note) 0.19 s, a touch longer
+    '1:12': 40, //      D + hold → 1.85 s [1.70]
+    '1:15': 90, //      rest 0.5 s [0.45]
+    '1:24': 40, //      call 2 (octave lower): A → 1.65 s [1.57]
+    '1:30': 22.7, //    breath 0.33 s
+    '1:31.5': [44, 39], // e f c♯: 0.17 → 0.19 s [0.17]
+    '1:36': 40, //      D → 1.75 s [1.60]
+    '1:39': 90, //      rest 0.5 s
+    2: 40, //           call 3 (two octaves, LH): A → 1.68 s [1.59]
+    '2:6': 22.7,
+    '2:7.5': 25.9, //   g f e d: 0.145 s [0.14]
+    '2:10.5': 37.5, //  c♯ 0.2 s
+    '2:12': 40, //      D → 1.95 s [1.80]
+    '2:15': 82, //      rest 0.55 s [0.50]
+    '2:24': 60, //      low pedal D alone 1.0 s [0.90]
+    '2:36': 30, //      diminished chord piled up from the bottom (0.3 s per note), 4.0 s [3.6]
+    '3:12': 31.6, //    resolution chord 1.9 s [1.75]; pedal D in all 6.9 s [6.3]
+    '3:24': 175, //     silence 0.6 s [0.55]
+    // bars 4–7 Prestissimo: each half-bar wave gathers and settles on its two longer notes
+    '3:45': 80, //      up-beat c♯ 0.19 s
+    4: [82, 96], '4:18': [92, 84], '4:24': [86, 98], '4:42': [94, 84], // 0.12 → 0.10 s per note
+    5: [88, 98], '5:18': 72, //  goal a: weight (0.21 s + delay)
+    '5:21': 120, //     silence 1.0 s before the echo
+    '5:45': 78, //      ECHO on the Choir, slightly held back
+    6: [80, 90], '6:18': [86, 80], '6:24': [82, 92], '6:42': [88, 80],
+    7: [82, 90], '7:18': 66, '7:21': 120,
+    '7:45': 80, //      back on the Great: up-beat a
+    // bars 8–10 descending broken-chord sequence: surge, then slow into the pedal D
+    8: [84, 100], '8:24': [100, 104], 9: [104, 96], '9:24': [96, 90], 10: [90, 72],
+    '10:24': 66, //     pedal D alone 0.9 s
+    '10:36': 44, //     diminished seventh over the pedal: 2.7 s
+    '11:12': 36, //     the held b♭ speaks alone
+    '11:13.5': [62, 80], // run down a g f e d c♯ b: gathering (0.12 → 0.094 s)
+    '11:24': [64, 52], //  c♯ a c♯: broadening
+    '11:33': 54, '11:36': [44, 34], // trill on f, slowing
+    '11:45': 32, //     e: last step into the cadence
+    12: 40, //          d minor chord 1.5 s + fermata
+    // bars 12–15: semiquavers over the repeated a′ — one long wave up to b♭ (13) and down to d (16)
+    '12:12': 120, //    silence after the fermata
+    '12:21': [92, 104], 13: [104, 112], '13:18': [112, 106], 14: [106, 100], 15: [100, 84],
+    // bars 16–21: dialogue figures (demisemiquavers) with the pedal quavers
+    16: 52, //          arrival on d
+    '16:6': 60, '16:36': [60, 56],
+    17: 56, //          the repeat a little held back
+    '17:36': [56, 50],
+    18: 46, //          A major chord: weight
+    '18:12': 46, '18:13.5': [62, 82], // run up to b♭′′: surging…
+    '19:6': [80, 62], //  …and opening out into the top note
+    '19:12': 48, //     b♭′′
+    '19:18': 58, 20: 58, '20:36': [58, 50],
+    21: 46, //          chord on c♯ over g: weight
+    '21:9': [52, 62],
+    '21:24': [64, 82], // descending run: pressing into the diminished chord of bar 22
+    22: 36, //          diminished seventh on c♯ over G: 3.3 s + fermata
+    // bars 22–27 Prestissimo: long wave down (22–24) and up (25–27) to the A chord
+    '22:24': 92, '22:26': [86, 98], 23: [98, 104], 24: [104, 96], 25: [92, 100], 26: [100, 108],
+    27: [106, 96], '27:12': [96, 76],
+    // bars 27–30 closing chords, very broad; the pedal recitative descends to the low D
+    '27:24': 44, '27:36': 42,
+    28: 38, //          g minor
+    '28:12': 46, '28:18': [50, 44], // pedal a g
+    '28:24': 40, //     A7
+    '28:33': [50, 46], 29: [48, 40], // pedal line, broadening
+    '29:24': [36, 30], '29:36': 28,
+    30: 30, //          final d minor chord 4 s + fermata, then silence before the fugue
+    // ======== FUGE (base ♩ = 76) ========
+    '30:24': 72, '30:27': [70, 74], 31: [74, 76], 32: 76, //       subject (alto)
+    '32:24': [76, 72], '32:27': 74, 33: [74, 77], 34: 77, //         answer (soprano)
+    '34:24': 78, 35: [78, 80], 36: 80, 37: [80, 78], 38: [78, 74], // episode 1, falling sequence: flowing
+    39: [74, 70], '39:12': [70, 64], //                               relax into the cadence 39:24
+    '39:24': 74, 40: [74, 77], 41: 77, //                             subject (soprano, high)
+    42: 78, 43: 78, 44: [78, 76], //                                  chordal sequence 42–44
+    45: [76, 72], 46: [72, 62], //                                    ritardando into the half close (47)
+    47: 72, '47:24': [72, 70], 48: [72, 74], //                       a tempo, two voices; entry a minor
+    49: [74, 77], 50: [77, 79], 51: [79, 72], '51:36': [72, 64], //   building, then holding back for the pedal
+    52: 66, '52:24': [66, 70], 53: [70, 72], //                        FIRST PEDAL ENTRY (g minor): broad
+    54: [72, 76], 55: [76, 80], 56: [80, 76], 57: [76, 64], //         chromatic bass rising: press on, cadence F
+    '57:24': 74, 58: 76, 59: [76, 70], '59:24': 74, //                 subject in F major (tenor), manuals only
+    60: [74, 80], 61: [80, 84], //                                     rising sequence: accelerando
+    62: 78, 63: [78, 74], //                                           Great …
+    64: 72, 65: [72, 70], //                                           … echo on the Choir, held back
+    66: 76, 67: 78, 68: 79, 69: [79, 75], 70: [75, 70], //             falling arpeggio sequence
+    '70:24': 75, 71: [75, 77], 72: [77, 72], '72:24': [72, 66], 73: [66, 64], // subject (soprano), scale down
+    '73:24': 70, 74: [70, 72], 75: 72, 76: [72, 70], //                MANUAL EPISODE on the Swell: intimate
+    77: [70, 73], 79: [73, 76], 81: [76, 78], 82: [78, 76], 83: [76, 68], // rising sequence 77–82, back down
+    84: 66, '84:36': [66, 60], //                                      echo fragments, hesitating
+    85: [68, 78], '85:24': [72, 80], 86: [78, 72], //                  Great: rising scales surge
+    '86:24': 64, '86:27': 66, 87: [66, 70], 88: 70, //                 SECOND PEDAL ENTRY (c minor): an event; trills
+    89: [70, 74], 90: 74, 91: [74, 76], 92: [76, 70], //               walking bass
+    93: 70, 94: [70, 75], 95: [74, 62], '95:36': [62, 54], //          subject over the pedal D, big ritardando → g minor
+    96: 72, '96:24': [72, 62], //                                      cadence c minor (97)
+    97: 72, 98: 74, 99: [74, 70], //                                   two voices, lighter
+    100: [72, 76], 101: [76, 78], 102: [78, 79], 103: 78, 104: [78, 72], // building again
+    105: [72, 70], '105:24': 74, //                                    subject (tenor) over the held A
+    106: [74, 77], 107: [77, 80], 108: [80, 84], 109: [84, 70], //      bariolage climbing to the climax
+    '109:24': 58, //                                                   A major climax chord
+    '109:36': [62, 70], 110: [70, 74], '110:24': [74, 66], 111: [66, 60], // PEDAL SOLO: free, declamatory
+    '111:24': 68, 112: [72, 76], '112:18': [76, 68], '112:24': 74, //  full plenum, cadence d minor
+    113: [76, 70], '113:24': 74, 114: [76, 64], //                     cadence F, then towards the pedal D
+    115: 70, 116: [70, 72], 117: [72, 74], 118: [74, 76], 119: [76, 70], // repeated pedal D (dominant of g): tension grows
+    120: [72, 76], 121: [76, 78], 122: [76, 64], //                     pedal sequence on the subject head
+    123: [70, 60], //                                                  into the tonic pedal point
+    124: 66, '124:24': [66, 70], 125: [70, 72], '125:24': [72, 64], //  last entry over the pedal D
+    126: [60, 48], '126:24': [48, 38], //                              GRAND ALLARGANDO into the deceptive cadence
+    127: 34, //                                                        B♭ chord: 3.5 s + fermata
+    // ======== SCHLUSS ========
+    '127:24': [62, 80], 128: [78, 82], '128:24': [82, 74], 129: [74, 64], '129:24': [62, 48], // Recitativo: groups surge, sink
+    130: 38, '130:24': 36, '130:36': 34, 131: [32, 30], //             Adagissimo chords
+    '131:24': 56, '131:27': [60, 48], //                               pedal recitative
+    132: 40, '132:18': 34, '132:24': 30, 133: 30,
+    '133:24': [64, 76], 134: [76, 82], '134:24': [82, 74], 135: [74, 80], '135:24': [78, 68], // Presto: surges
+    136: [70, 78], '136:24': [76, 56],
+    '136:36': 38, //                                                   Adagio
+    137: [70, 78], 138: [78, 82], 139: [82, 84], 140: [80, 66], '140:24': [62, 44], // Vivace: urgent, then broadening
+    141: 34, '141:24': [34, 30], 142: [30, 26], '142:36': 24, //       Molto adagio: plagal close
+    143: 30, //                                                        last chord 8 s + hold + reverb
   },
+  // fermatas (notes ending there are held this much longer, everything later moves on)
   holds: {
-    '1:6': 2.3, '1:15': 0.9, '1:24': 1.2, '1:30': 2.1, '1:39': 0.9, '2:0': 1.3, //   opening: fermata a, fermata rest
-    '2:6': 2.6, '2:15': 1.2, '2:24': 1.5, '3:24': 1.4, //                            third statement
-    '5:24': 0.9, '7:24': 0.9, //                           rests after the Prestissimo figures
-    '12:12': 2.6, //                                       d minor chord
-    '30:24': 1.2, //                                       breath before the fugue subject (added)
-    '127:24': 2.6, '133:24': 2.8, //                       deceptive cadence; Adagissimo chord
-    '144:0': 4.5, //                                         final chord
+    '1:6': 1.1, '1:15': 1.475, '1:30': 0.9, '1:39': 1.375, '2:6': 0.93, '2:15': 1.575, // the three calls
+    '5:18': 0.05, '7:18': 0.06, //                     goal notes of the Prestissimo waves
+    '10:24': 0.1, '12:0': 0.1, '12:12': 1.3, //        pedal entry; arrival and fermata on the d minor chord
+    '16:0': 0.08, '18:0': 0.1, '19:12': 0.1, '21:0': 0.1, // agogic weight on chord arrivals
+    '22:0': 0.18, '22:24': 0.5, //                     delay before / fermata on the diminished chord
+    '27:24': 0.15, '27:36': 0.12, '28:0': 0.12, '28:24': 0.12, '30:0': 0.2, '30:24': 0.6, // closing chords
+    '39:24': 0.12, '57:24': 0.15, '62:0': 0.08, '70:24': 0.08, '86:27': 0.15, '93:0': 0.12, // fugue cadences / arrivals
+    '96:0': 0.25, '97:0': 0.2, '109:24': 0.25, '111:24': 0.2, '112:24': 0.08, '113:24': 0.08, '115:0': 0.12,
+    '123:0': 0.15, '124:0': 0.25, '127:0': 0.35, '127:24': 1.2, //   deceptive cadence
+    '130:0': 0.25, '133:24': 1.0, '136:36': 0.2, '137:0': 0.3, '141:0': 0.4, '143:0': 0.3, // coda
+    '144:0': 1.2, //                                   final chord
   },
-  maxGap: 0.04, // legato: only a breath between notes
-  ornament: { mordent: 0.105, trill: 0.1 },
-  arpeggios: [{ bar: 2, at: 36, step: 0.24 }],
-  expression: { ranges: [[5, 29], [128, 140]], depth: 1, jitter: 0.007, spread: 0.011 },
+  // breaths (silence: notes ending there stop, then this much time passes; notes across are held)
+  breaths: {
+    '30:24': 1.3, //  before the fugue
+    '47:0': 0.2, '52:0': 0.25, '64:0': 0.18, '66:0': 0.12, '73:24': 0.3, '85:0': 0.2, // cadences, echo, manual changes
+    '131:24': 0.6, '133:24': 0.4, //                   Adagissimo
+  },
+  // fugue subject entries: a tiny breath before, first note slightly lengthened (seconds)
+  entries: [
+    { at: '30:27', first: 0.06 }, //                   subject, alto, d minor
+    { at: '32:27', breath: 0.06, first: 0.05 }, //     answer, soprano
+    { at: '39:27', breath: 0.08, first: 0.06 }, //     subject, soprano (high)
+    { at: '47:27', breath: 0.05, first: 0.04 }, //     a minor
+    { at: '49:3', breath: 0.05, first: 0.04 }, //      tenor
+    { at: '52:3', first: 0.08 }, //                    PEDAL, g minor
+    { at: '57:27', breath: 0.06, first: 0.05 }, //     F major, tenor
+    { at: '70:27', breath: 0.06, first: 0.05 }, //     d minor, soprano
+    { at: '86:27', first: 0.08 }, //                   PEDAL, c minor
+    { at: '93:3', breath: 0.05, first: 0.05 }, //      g minor over the pedal D
+    { at: '105:27', breath: 0.05, first: 0.05 }, //    d minor, tenor over the held A
+    { at: '109:27', first: 0.1 }, //                   PEDAL SOLO
+    { at: '120:3', breath: 0.04, first: 0.05 }, //     pedal, subject head
+    { at: '124:6', first: 0.05 }, //                   last entry over the pedal point
+  ],
+  // agogics: the first `len` units of every `every`-unit group a little longer (depth = fraction)
+  agogic: [
+    { from: '3:45', to: '8', every: 6, len: 2, depth: 0.05 }, //      Prestissimo: three-note groups
+    { from: '8', to: '10:24', every: 12, len: 2, depth: 0.06 }, //    six-note broken chords
+    { from: '22:26', to: '27:24', every: 12, len: 2, depth: 0.05 }, // diminished arpeggios
+    { from: '30:24', to: '127', every: 12, len: 3, depth: 0.03 }, //  fugue: each beat
+    { from: '31', to: '127', every: 48, len: 3, depth: 0.04 }, //     fugue: each downbeat
+    { from: '109:36', to: '111:24', every: 12, len: 3, depth: 0.1 }, // pedal solo: declamatory
+  ],
+  // articulation: defaults, then per passage / voice (last matching range wins; voice = 'pedal',
+  // 'manuals' or part of a voice name). art = sounding fraction, gaps clamped to [minGap, maxGap] s.
+  art: 0.9, maxGap: 0.1, minGap: 0.015,
+  articulation: [
+    { from: '1', to: '3:45', art: 0.88, maxGap: 0.22 }, //            calls: ~90 %, then a clear lift
+    { from: '1', to: '3:45', voice: 'pedal', art: 0.97, maxGap: 0.06 },
+    { from: '3:45', to: '10:24', art: 0.88, maxGap: 0.05 }, //        brilliant runs: lightly detached
+    { from: '10:24', to: '12:12', art: 0.95, maxGap: 0.08 }, //       chords full length
+    { from: '11:13.5', to: '11:36', art: 0.88, maxGap: 0.04 },
+    { from: '12:12', to: '16', art: 0.88, maxGap: 0.04 },
+    { from: '12:12', to: '16', voice: 'Linke Hand (a)', art: 0.7, minGap: 0.035 }, // repeated a′ clearly separated
+    { from: '16', to: '22', art: 0.85, maxGap: 0.06 }, //             dialogue figures: crisp
+    { from: '16', to: '22', voice: 'pedal', art: 0.95, maxGap: 0.06 },
+    { from: '18', to: '18:12', art: 0.96 }, { from: '21', to: '21:9', art: 0.96 },
+    { from: '22', to: '22:26', art: 0.97, maxGap: 0.06 },
+    { from: '22:26', to: '27:24', art: 0.88, maxGap: 0.04 },
+    { from: '27:24', to: '30:24', art: 0.95, maxGap: 0.1 }, //        closing chords: organ legato
+    { from: '30:24', to: '127', art: 0.9, maxGap: 0.07 }, //          fugue: singing, articulated
+    { from: '30:24', to: '127', voice: 'pedal', art: 0.93, maxGap: 0.06 },
+    { from: '52:24', to: '54', voice: 'Oberstimme (a)', art: 0.8 }, // repeated d″ quavers
+    { from: '52', to: '54', voice: 'Linke Hand (a)', art: 0.82 },
+    { from: '73:24', to: '85', art: 0.93, maxGap: 0.05 }, //          manual episode: more legato
+    { from: '127', to: '127:24', art: 0.97, maxGap: 0.1 },
+    { from: '127:24', to: '130', art: 0.86, maxGap: 0.04 }, //        recitative groups
+    { from: '130', to: '133:24', art: 0.96, maxGap: 0.1 },
+    { from: '131:24', to: '132', voice: 'pedal', art: 0.88 },
+    { from: '133:24', to: '136:36', art: 0.86, maxGap: 0.04 },
+    { from: '137', to: '141', art: 0.8, minGap: 0.03 }, //            Vivace: repeated chords separated
+    { from: '137', to: '141', voice: 'pedal', art: 0.85 },
+    { from: '141', to: '144', art: 0.97, maxGap: 0.08 },
+  ],
+  ornament: { mordent: 0.11, trill: 0.1 },
+  arpeggios: [{ bar: 2, at: 36, step: 0.3 }],
+  humanize: { jitter: 0.006, spread: 0.01, spreadMax: 0.04 },
   scale: ['d', 'e', 'f', 'g', 'a', 'bb', 'c', 'c#', 'b'],
   accidentals: { eb: 'Neapolitaner / c-Moll- und g-Moll-Episoden', f: '', 'f#': 'g-Moll (Dominante D-Dur)', 'g#': 'Leitton zu a (Dominante A-Dur)', ab: 'c-Moll-Episode (Takte 86–99), Triller a♭', b: '' },
   form: [{ from: 1, to: 143 }],
   registration: {
     stops: [
-      // Great: diapason chorus 16-8-4-2⅔-2 + mixtures
-      'great-double-open-diapason', 'great-open-diapason-1', 'great-open-diapason-2', 'great-octave', 'great-principal',
-      'great-octave-quint', 'great-super-octave', 'great-fifteenth', 'great-mixture', 'great-fourniture',
-      // Swell: chorus + reeds (coupled to the Great)
-      'swell-open-diapason', 'swell-principal', 'swell-super-octave', 'swell-mixture', 'swell-double-trumpet', 'swell-trumpet', 'swell-clarion',
+      // the first demo's level: Great chorus 16-8-4-2⅔-2 + mixture (no reeds) …
+      'great-hohl-flute', 'great-open-diapason-4', 'great-open-diapason-3', 'great-harmonic-flute', 'great-open-diapason-2', 'great-octave',
+      'great-open-diapason-1', 'great-principal', 'great-super-octave', 'great-double-open-diapason', 'great-quint', 'great-octave-quint',
+      'great-fifteenth', 'great-mixture',
+      // … Swell chorus with 16′ and reeds 8-4 (coupled) …
+      'swell-open-diapason', 'swell-bourdon', 'swell-claribel-flute', 'swell-principal', 'swell-super-octave', 'swell-mixture',
+      'swell-octave-quint', 'swell-fourniture', 'swell-trumpet', 'swell-double-open-diapason', 'swell-clarion', 'swell-oboe', 'swell-harmonic-piccolo',
+      // … full Pedal with 32′ Double Open Wood, Trombone and Bombard
+      'pedal-double-open-wood', 'pedal-open-wood-i', 'pedal-open-diapason-i', 'pedal-violone', 'pedal-octave-wood', 'pedal-principal',
+      'pedal-super-octave', 'pedal-mixture', 'pedal-trombone', 'pedal-bombard',
       // Choir (echo manual): diapason chorus 8-4-2 + mixture
       'choir-open-diapason', 'choir-gemshorn', 'choir-flageolet', 'choir-mixture',
-      // Pedal: 16′ chorus + reeds
-      'pedal-open-wood-i', 'pedal-open-diapason-i', 'pedal-violone', 'pedal-principal', 'pedal-octave-wood', 'pedal-super-octave',
-      'pedal-mixture', 'pedal-ophicleide', 'pedal-trombone',
-      // weight for the opening: 32′ flue and the Great chorus reeds
-      'pedal-double-open-wood', 'great-tromba', 'great-harmonic-trumpet',
     ],
     couplers: ['swell-to-great', 'great-to-pedal', 'swell-to-pedal'], tremulants: [],
-    swell: { 'swell-swell-pedal': 1, 'solo-swell-pedal': 0.7 },
+    swell: { 'swell-swell-pedal': 0.8, 'solo-swell-pedal': 0.7 },
   },
   changes: [
-    // Fuge: lighter chorus 8-4-2 on the Great, Swell box half closed, Choir without mixture
+    // ---- Toccata
+    { bar: 10, at: 24, on: ['great-tromba', 'great-harmonic-trumpet', 'pedal-ophicleide'] }, // pedal D, diminished chord, cadence
+    { bar: 12, at: 12, off: ['great-tromba', 'great-harmonic-trumpet', 'pedal-ophicleide'], swell: { 'swell-swell-pedal': 0.7 } }, // lighter semiquavers
+    { bar: 12, at: 21, ramp: { id: 'swell-swell-pedal', from: 0.7, to: 0.9, bars: 3.5 } }, // crescendo of the long wave
+    { bar: 16, swell: { 'swell-swell-pedal': 0.8 } },
+    { bar: 18, ramp: { id: 'swell-swell-pedal', from: 0.8, to: 1, bars: 4 } }, //  building towards bar 22
+    { bar: 22, on: ['great-tromba', 'great-harmonic-trumpet', 'pedal-ophicleide'] }, // diminished chord: Great reeds to the end
+    { bar: 27, at: 24, on: ['great-fourniture', 'swell-double-trumpet', 'pedal-double-open-diapason'] }, // closing chords
+    // ---- Fuge, stage 1 (in the silence before the subject): clear and moderate
     {
       bar: 30, at: 24,
-      off: ['great-double-open-diapason', 'great-open-diapason-1', 'great-octave-quint', 'great-fifteenth', 'great-mixture', 'great-fourniture',
-        'swell-mixture', 'swell-double-trumpet', 'swell-clarion', 'choir-mixture',
-        'pedal-open-wood-i', 'pedal-octave-wood', 'pedal-mixture', 'pedal-ophicleide', 'pedal-trombone',
-        'pedal-double-open-wood', 'great-tromba', 'great-harmonic-trumpet'],
-      on: ['pedal-sub-bass'],
-      swell: { 'swell-swell-pedal': 0.6 },
+      off: ['great-hohl-flute', 'great-open-diapason-4', 'great-open-diapason-1', 'great-double-open-diapason', 'great-quint', 'great-octave-quint',
+        'great-mixture', 'great-fourniture', 'great-tromba', 'great-harmonic-trumpet',
+        'swell-bourdon', 'swell-mixture', 'swell-octave-quint', 'swell-fourniture', 'swell-trumpet', 'swell-double-open-diapason', 'swell-clarion',
+        'swell-harmonic-piccolo', 'swell-double-trumpet', 'choir-mixture',
+        'pedal-double-open-wood', 'pedal-double-open-diapason', 'pedal-violone', 'pedal-super-octave', 'pedal-mixture', 'pedal-trombone',
+        'pedal-bombard', 'pedal-ophicleide'],
+      swell: { 'swell-swell-pedal': 0.55 },
     },
-    { bar: 52, on: ['pedal-open-wood-i'] }, //                                  first pedal entry of the subject
-    { bar: 54, ramp: { id: 'swell-swell-pedal', from: 0.6, to: 0.85, bars: 4 } },
-    { bar: 72, ramp: { id: 'swell-swell-pedal', from: 0.85, to: 0.5, bars: 2 } }, // manual episode, bars 73–85
-    { bar: 84, ramp: { id: 'swell-swell-pedal', from: 0.5, to: 0.9, bars: 2 } },
-    // pedal subject bar 86: fuller chorus
-    { bar: 86, on: ['great-open-diapason-1', 'great-fifteenth', 'great-mixture', 'swell-mixture', 'pedal-octave-wood', 'pedal-mixture', 'pedal-ophicleide'] },
-    // pedal solo bar 109 (subject in the pedal) and back to full plenum
-    { bar: 109, on: ['pedal-trombone'] },
-    { bar: 111, on: ['great-double-open-diapason', 'great-octave-quint', 'great-fourniture', 'swell-double-trumpet', 'swell-clarion'], swell: { 'swell-swell-pedal': 1 } },
-    { bar: 124, on: ['pedal-double-open-wood'] }, //                               pedal point D
-    // Schluss: full organ with Tubas (Solo/Bombard coupled to Great and Pedal) and 32′ reed
+    { bar: 39, at: 24, ramp: { id: 'swell-swell-pedal', from: 0.55, to: 0.7, bars: 2 } }, //  third entry, soprano
+    // stage 2: first pedal entry (52) — fuller chorus, pedal reed
+    { bar: 52, on: ['great-open-diapason-1', 'great-octave-quint', 'great-mixture', 'swell-mixture', 'swell-trumpet', 'pedal-violone', 'pedal-super-octave', 'pedal-trombone'], swell: { 'swell-swell-pedal': 0.7 } },
+    { bar: 54, ramp: { id: 'swell-swell-pedal', from: 0.7, to: 0.95, bars: 3 } }, //   rising chromatic bass
+    { bar: 57, at: 24, ramp: { id: 'swell-swell-pedal', from: 0.95, to: 0.7, bars: 1 } }, // F major entry, manuals only
+    { bar: 60, ramp: { id: 'swell-swell-pedal', from: 0.7, to: 0.9, bars: 2 } }, //    rising sequence
+    { bar: 66, swell: { 'swell-swell-pedal': 0.85 } },
+    // manual episode 73–84 on the Swell: flues only, box closer, then a long crescendo 77–83
+    { bar: 73, at: 24, off: ['swell-trumpet', 'swell-mixture'], swell: { 'swell-swell-pedal': 0.5 } },
+    { bar: 77, ramp: { id: 'swell-swell-pedal', from: 0.5, to: 0.8, bars: 6 } },
+    { bar: 84, swell: { 'swell-swell-pedal': 0.6 } }, //                                echo fragments
+    { bar: 85, on: ['swell-trumpet', 'swell-mixture'], ramp: { id: 'swell-swell-pedal', from: 0.6, to: 0.85, bars: 1 } },
+    // stage 3: second pedal entry (86) — 16′ on the Great, 32′ and Bombard in the pedal
+    { bar: 86, on: ['great-double-open-diapason', 'great-quint', 'great-fourniture', 'swell-octave-quint', 'swell-fourniture'] },
+    { bar: 86, at: 24, on: ['pedal-double-open-wood', 'pedal-mixture', 'pedal-bombard'] },
+    { bar: 93, ramp: { id: 'swell-swell-pedal', from: 0.85, to: 1, bars: 3 } }, //      subject over the pedal D
+    { bar: 97, at: 12, ramp: { id: 'swell-swell-pedal', from: 1, to: 0.7, bars: 1 } }, // two voices, lighter
+    { bar: 100, ramp: { id: 'swell-swell-pedal', from: 0.7, to: 1, bars: 5 } }, //       building to the climax 109
+    { bar: 109, at: 24, on: ['pedal-ophicleide'] }, //                                  pedal solo
+    // stage 4: manuals re-enter (111:27) with the Great reeds
+    { bar: 111, at: 24, on: ['great-tromba', 'great-harmonic-trumpet', 'swell-double-trumpet', 'swell-clarion', 'swell-double-open-diapason'], swell: { 'swell-swell-pedal': 1 } },
+    { bar: 120, on: ['great-octave-tromba', 'pedal-clarion'] }, //                       pedal sequence
+    { bar: 124, on: ['great-contra-tromba', 'pedal-double-open-diapason'] }, //          tonic pedal point
+    // ---- Schluss: Tubas (Solo/Bombard coupled), then 32′ reeds, then everything
     {
       bar: 127, at: 24,
-      on: ['great-tromba', 'great-harmonic-trumpet', 'great-octave-tromba', 'bombard-tuba', 'bombard-tuba-clarion', 'solo-to-great', 'solo-to-pedal',
-        'pedal-double-ophicleide', 'pedal-bombard', 'pedal-clarion'],
+      on: ['bombard-tuba', 'bombard-tuba-clarion', 'solo-to-great', 'solo-to-pedal', 'great-harmonic-clarion', 'great-cymbale'],
       swell: { 'solo-swell-pedal': 1 },
     },
-    { bar: 141, on: ['bombard-tuba-mirabilis', 'great-harmonics', 'great-cymbale', 'pedal-double-trombone', 'pedal-double-open-diapason'] }, // Molto adagio
+    { bar: 130, on: ['pedal-double-ophicleide', 'pedal-double-trombone', 'great-posaune'] }, // Adagissimo: 32′ reeds
+    { bar: 141, on: ['bombard-tuba-mirabilis', 'bombard-contra-tuba', 'great-harmonics'] }, // Molto adagio
   ],
   voices: [
     // <generated-voices>
@@ -706,58 +953,25 @@ const BWV565 = {
 };
 
 /** The built-in pieces, in menu order. */
-
-/**
- * Expressive timing (def.expression): inside the given bar ranges every phrase — a stretch
- * of music bounded by silence in all voices — gets a tempo arch (hesitant start, gathering,
- * broadening end) written into def.tempo. Phrases that already contain an explicit tempo
- * key are left alone. Written note values are untouched.
- */
-function applyExpression(def) {
-  const ex = def.expression; if (!ex || def._expressed) return def;
-  def._expressed = true;
-  const M = def.meter, abs = (bar, at) => (bar - 1) * M + at;
-  const keys = Object.entries(def.tempo).map(([k, v]) => { const [b, a] = String(k).split(':'); return { p: abs(+b, +(a || 0)), v }; }).sort((x, y) => x.p - y.p);
-  const baseAt = (p) => { let v = def.bpm; for (const k of keys) { if (k.p <= p + 1e-9) v = k.v; else break; } return v; };
-  const notes = writtenNotes(def).map((n) => ({ a: abs(n.bar, n.at), b: abs(n.bar, n.at) + n.dur })).sort((x, y) => x.a - y.a);
-  const phrases = []; let cur = null;
-  for (const n of notes) { if (cur && n.a <= cur.b + 0.5) cur.b = Math.max(cur.b, n.b); else { cur = { a: n.a, b: n.b }; phrases.push(cur); } }
-  const key = (p) => { const bar = Math.floor(p / M) + 1; const at = Math.round((p - (bar - 1) * M) * 1000) / 1000; return at ? `${bar}:${at}` : `${bar}`; };
-  const d = ex.depth ?? 1;
-  for (const ph of phrases) {
-    const len = ph.b - ph.a, bar = Math.floor(ph.a / M) + 1;
-    if (!ex.ranges.some(([f, t]) => bar >= f && bar <= t)) continue;
-    if (len < 10 || len > 4 * M) continue;
-    if (keys.some((k) => k.p > ph.a - 1e-9 && k.p <= ph.b + 1e-9)) continue; // explicitly shaped already
-    const b = baseAt(ph.a); if (Array.isArray(b)) continue;
-    const lo = b * (1 - 0.16 * d), hi = b * (1 + 0.05 * d), end = b * (1 - 0.34 * d);
-    const p1 = Math.round((ph.a + len * 0.38) * 4) / 4, p2 = Math.round((ph.a + len * 0.76) * 4) / 4;
-    def.tempo[key(ph.a)] = [lo, hi]; def.tempo[key(p1)] = [hi, b]; def.tempo[key(p2)] = [b, end]; def.tempo[key(ph.b)] = b;
-  }
-  return def;
-}
-
-/** Tiny human irregularities: chords are not struck as one click, onsets vary by a few ms. Deterministic. */
-function humanize(score, ex) {
-  if (!ex || !(ex.jitter || ex.spread)) return;
-  let seed = 565; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const notes = score.filter((e) => e.midi != null);
-  for (let i = 0; i < notes.length;) {
-    let j = i; while (j < notes.length && notes[j].t - notes[i].t < 1e-4) j++;
-    const grp = notes.slice(i, j).sort((x, y) => x.midi - y.midi);
-    grp.forEach((n, k) => {
-      const shift = Math.min(n.dur * 0.25, (grp.length > 2 ? Math.min(0.045, k * (ex.spread || 0)) : 0) + rnd() * (ex.jitter || 0));
-      n.t += shift; n.dur -= shift;
-    });
-    i = j;
-  }
-}
-
 export const PIECES = [BWV565];
 
 // ---------------------------------------------------------------------------
 // Compiler
 // ---------------------------------------------------------------------------
+/** Performance options of compilePiece (the player's sliders). */
+export const DEFAULT_OPTIONS = Object.freeze({ tempo: 1, freedom: 1, articulation: 1 });
+export const OPTION_RANGE = Object.freeze({ tempo: [0.5, 1.3], freedom: [0, 1.5], articulation: [0, 2] });
+const clampTo = (x, [lo, hi], d) => (Number.isFinite(+x) && x !== null && x !== '' ? Math.min(hi, Math.max(lo, +x)) : d);
+/** { tempo?, freedom?, articulation? } -> complete, clamped options */
+export function normalizeOptions(o = {}) {
+  o = o || {};
+  return {
+    tempo: clampTo(o.tempo, OPTION_RANGE.tempo, 1),
+    freedom: clampTo(o.freedom, OPTION_RANGE.freedom, 1),
+    articulation: clampTo(o.articulation, OPTION_RANGE.articulation, 1),
+  };
+}
+
 /** 'bar' | 'bar:at' -> [bar, at] */
 const posKey = (k) => { const s = String(k).split(':'); return [+s[0], s.length > 1 ? +s[1] : 0]; };
 const cmpPos = (a, b) => a[0] - b[0] || a[1] - b[1];
@@ -768,80 +982,183 @@ const lastKeyAtOrBelow = (map, bar, dflt, at = 0) => {
   return v;
 };
 const voiceBar = (v, bar) => { const i = bar - (v.from || 1); return i >= 0 && i < v.bars.length ? v.bars[i] : null; };
+const keyOf = (bar, at) => { const a = Math.round(at * 1000) / 1000; return a ? `${bar}:${a}` : `${bar}`; };
+const rk = (x) => Math.round(x * 1000); // map key for positions (units are multiples of 0.75)
+
+/**
+ * Expressive timing (def.expression.ranges, optional): inside the given bar ranges every phrase — a
+ * stretch of music bounded by silence in all voices — gets a generic tempo arch (hesitant start,
+ * gathering, broadening end). Phrases that already contain an explicit tempo key are left alone.
+ * Returns a NEW tempo map (def is not touched).
+ */
+function expressionTempo(def) {
+  const tempo = { ...(def.tempo || {}) };
+  const ex = def.expression;
+  if (!ex || !ex.ranges || !ex.ranges.length) return tempo;
+  const M = def.meter, abs = (bar, at) => (bar - 1) * M + at;
+  const keys = Object.entries(tempo).map(([k, v]) => { const [b, a] = posKey(k); return { p: abs(b, a), v }; }).sort((x, y) => x.p - y.p);
+  const baseAt = (p) => { let v = def.bpm; for (const k of keys) { if (k.p <= p + 1e-9) v = k.v; else break; } return v; };
+  const notes = writtenNotes(def).map((n) => ({ a: abs(n.bar, n.at), b: abs(n.bar, n.at) + n.dur })).sort((x, y) => x.a - y.a);
+  const phrases = []; let cur = null;
+  for (const n of notes) { if (cur && n.a <= cur.b + 0.5) cur.b = Math.max(cur.b, n.b); else { cur = { a: n.a, b: n.b }; phrases.push(cur); } }
+  const key = (p) => { const bar = Math.floor(p / M) + 1; return keyOf(bar, p - (bar - 1) * M); };
+  const d = ex.depth ?? 1;
+  for (const ph of phrases) {
+    const len = ph.b - ph.a, bar = Math.floor(ph.a / M) + 1;
+    if (!ex.ranges.some(([f, t]) => bar >= f && bar <= t)) continue;
+    if (len < 10 || len > 4 * M) continue;
+    if (keys.some((k) => k.p > ph.a - 1e-9 && k.p <= ph.b + 1e-9)) continue; // explicitly shaped already
+    const b = baseAt(ph.a); if (Array.isArray(b)) continue;
+    const lo = b * (1 - 0.16 * d), hi = b * (1 + 0.05 * d), end = b * (1 - 0.34 * d);
+    const p1 = Math.round((ph.a + len * 0.38) * 4) / 4, p2 = Math.round((ph.a + len * 0.76) * 4) / 4;
+    tempo[key(ph.a)] = [lo, hi]; tempo[key(p1)] = [hi, b]; tempo[key(p2)] = [b, end]; tempo[key(ph.b)] = b;
+  }
+  return tempo;
+}
+
+/**
+ * The performance plan for given options, WITHOUT mutating def:
+ *   tempo  — def.tempo (+ generic arches) + one key per `marks` entry; every value v is pulled
+ *            towards its marked section's base tempo by `freedom` (base + (v − base)·freedom) and
+ *            scaled by `tempo`
+ *   holds, breaths — seconds × freedom / tempo (entries add a breath + a first-note hold)
+ *   agogic — depth × freedom
+ */
+function performancePlan(def, opts) {
+  const { tempo: ts, freedom: f } = opts;
+  const raw = expressionTempo(def);
+  const marks = (def.marks || []).map((m) => ({ ...m, pos: [m.bar, m.at || 0] })).sort((a, b) => cmpPos(a.pos, b.pos));
+  for (const m of marks) { const k = keyOf(m.bar, m.at || 0); if (!(k in raw)) raw[k] = m.bpm; }
+  const baseOf = (pos) => { let b = def.bpm; for (const m of marks) { if (cmpPos(m.pos, pos) <= 0) b = m.bpm; else break; } return b; };
+  const map1 = (v, base) => Math.max(6, (base + (v - base) * f) * ts);
+  const tempo = {};
+  for (const [k, v] of Object.entries(raw)) { const base = baseOf(posKey(k)); tempo[k] = Array.isArray(v) ? v.map((x) => map1(x, base)) : map1(v, base); }
+  const sc = f / ts;
+  const add = (map, k, s) => { if (s > 0) map[k] = (map[k] || 0) + s * sc; };
+  const holds = {}, breaths = {};
+  for (const [k, s] of Object.entries(def.holds || {})) add(holds, k, s);
+  for (const [k, s] of Object.entries(def.breaths || {})) add(breaths, k, s);
+  for (const e of def.entries || []) {
+    const [b, a] = posKey(e.at);
+    if (e.breath) add(breaths, keyOf(b, a), e.breath);
+    if (e.first) add(holds, keyOf(b, a + (e.len ?? 3)), e.first);
+  }
+  const agogic = (def.agogic || []).map((g) => ({ ...g, depth: (g.depth || 0) * f }));
+  return { tempo, holds, breaths, agogic, marks, baseOf };
+}
 
 /**
  * Time map over played positions (units from the start of the performance).
- * Returns { plan: [{ bar, p0, section, first }], T(p) -> seconds, end }.
+ * Returns { plan, T(p) -> s, Tend(p) -> s (end time of a note ending at p: before a breath),
+ *           posAt(s) -> p (inverse of T; inside a hold: its position), bpmAt(p), end }.
  */
-function timeMap(def) {
+function timeMap(def, perf) {
   const plan = [];
   let p = 0;
   for (const sec of def.form) for (let b = sec.from; b <= sec.to; b++) { plan.push({ bar: b, p0: p, section: sec, first: b === sec.from }); p += def.meter; }
   const end = p;
-  const tempoKeys = Object.entries(def.tempo || {}).map(([k, v]) => ({ pos: posKey(k), v }));
-  const holdKeys = Object.entries(def.holds || {}).map(([k, v]) => ({ pos: posKey(k), v }));
-  // breakpoints: { p, bpm?: number | [a, b], hold?: s }
-  const bps = [];
-  for (const pl of plan) {
-    if (pl.first) { const v = lastKeyAtOrBelow(def.tempo, pl.bar, def.bpm); bps.push({ p: pl.p0, bpm: Array.isArray(v) ? v[0] : v }); }
-    for (const k of tempoKeys) if (k.pos[0] === pl.bar) bps.push({ p: pl.p0 + k.pos[1], bpm: k.v });
-    for (const k of holdKeys) if (k.pos[0] === pl.bar) bps.push({ p: pl.p0 + k.pos[1], hold: k.v });
-  }
-  // a hold written as the first position after the last bar ('144:0') belongs to the end
+  const M = def.meter;
+  const tempoKeys = Object.entries(perf.tempo).map(([k, v]) => ({ pos: posKey(k), v }));
+  const holdKeys = Object.entries(perf.holds).map(([k, v]) => ({ pos: posKey(k), v }));
+  const breathKeys = Object.entries(perf.breaths).map(([k, v]) => ({ pos: posKey(k), v }));
   const lastBar = plan.length ? plan[plan.length - 1].bar : 0;
-  for (const k of holdKeys) if (k.pos[0] === lastBar + 1 && k.pos[1] === 0) bps.push({ p: end, hold: k.v });
-  bps.sort((a, b) => a.p - b.p || (a.bpm !== undefined ? -1 : 1));
-  // segments [p0, p1) with linear bpm b0 -> b1
-  const segs = [];
+  // tempo breakpoints
+  const tempoAt = [];
+  for (const pl of plan) {
+    if (pl.first) { const v = lastKeyAtOrBelow(perf.tempo, pl.bar, def.bpm * 1); tempoAt.push({ p: pl.p0, v: Array.isArray(v) ? v[0] : v, first: true }); }
+    for (const k of tempoKeys) if (k.pos[0] === pl.bar) tempoAt.push({ p: pl.p0 + k.pos[1], v: k.v });
+  }
+  tempoAt.sort((a, b) => a.p - b.p || (a.first ? -1 : 0) - (b.first ? -1 : 0));
   const uSec = def.unit * 60;
+  const bpmAt = (x) => { // instantaneous bpm at x (ramps interpolated)
+    let lo = 0, hi = tempoAt.length - 1, i = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (tempoAt[mid].p <= x) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (i < 0) return def.bpm;
+    const { p: p0, v } = tempoAt[i];
+    if (!Array.isArray(v)) return v;
+    let j = i + 1; while (j < tempoAt.length && tempoAt[j].p <= p0 + 1e-9) j++;
+    const p1 = j < tempoAt.length ? tempoAt[j].p : end;
+    return p1 > p0 ? v[0] + ((v[1] - v[0]) * Math.min(1, (x - p0) / (p1 - p0))) : v[0];
+  };
+  // holds, breaths (seconds at played positions)
+  const holdAt = new Map(), breathAt = new Map(), posOf = new Map();
+  const addAt = (map, x, s) => { if (!(s > 0)) return; map.set(rk(x), (map.get(rk(x)) || 0) + s); posOf.set(rk(x), x); };
+  for (const pl of plan) {
+    for (const k of holdKeys) if (k.pos[0] === pl.bar) addAt(holdAt, pl.p0 + k.pos[1], k.v);
+    for (const k of breathKeys) if (k.pos[0] === pl.bar) { addAt(holdAt, pl.p0 + k.pos[1], k.v); addAt(breathAt, pl.p0 + k.pos[1], k.v); }
+  }
+  // a hold / breath written as the first position after the last bar ('144:0') belongs to the end
+  for (const k of holdKeys) if (k.pos[0] === lastBar + 1 && k.pos[1] === 0) addAt(holdAt, end, k.v);
+  // agogics: the first `len` units of every `every`-unit group are stretched by `depth`
+  for (const g of perf.agogic) {
+    if (!(g.depth > 0)) continue;
+    const [fb, fa] = posKey(g.from), [tb, ta] = posKey(g.to);
+    const a0 = (fb - 1) * M + fa, a1 = (tb - 1) * M + ta, every = g.every || 12, len = g.len ?? 3;
+    for (const pl of plan) {
+      const w0 = (pl.bar - 1) * M;
+      for (let x = a0 + Math.ceil((w0 - a0) / every - 1e-9) * every; x < w0 + M && x < a1 - 1e-9; x += every) {
+        if (x < a0 - 1e-9) continue;
+        const pp = pl.p0 + (x - w0);
+        addAt(holdAt, pp + len, g.depth * (uSec * len) / bpmAt(pp));
+      }
+    }
+  }
+  const positions = [...new Set([0, ...tempoAt.map((b) => b.p), ...[...holdAt.keys()].map((k) => posOf.get(k)), end].map((x) => Math.min(end, Math.max(0, x))))].sort((a, b) => a - b);
   const integ = (b0, b1, len, x) => { // seconds for x units into a segment of len units, bpm b0 -> b1
     if (x <= 0) return 0;
     if (Math.abs(b1 - b0) < 1e-9 || len <= 0) return (uSec * x) / b0;
     const k = (b1 - b0) / len;
     return (uSec / k) * Math.log((b0 + k * x) / b0);
   };
-  // collect distinct positions
-  const positions = [...new Set([0, ...bps.map((b) => b.p), end])].sort((a, b) => a - b);
-  // tempo state: for each position, bpm in force (ramps resolved to the next tempo key)
-  const tempoAt = []; // [{ p, v }] only tempo breakpoints
-  for (const b of bps) if (b.bpm !== undefined) tempoAt.push({ p: b.p, v: b.bpm });
-  const holdAt = new Map();
-  for (const b of bps) if (b.hold) holdAt.set(b.p, (holdAt.get(b.p) || 0) + b.hold);
-  const bpmAt = (x) => { // instantaneous bpm at x (ramps interpolated)
-    let i = -1;
-    for (let j = 0; j < tempoAt.length; j++) if (tempoAt[j].p <= x) i = j;
-    if (i < 0) return def.bpm;
-    const { p: p0, v } = tempoAt[i];
-    if (!Array.isArray(v)) return v;
-    const p1 = i + 1 < tempoAt.length ? tempoAt[i + 1].p : end;
-    return p1 > p0 ? v[0] + ((v[1] - v[0]) * (x - p0)) / (p1 - p0) : v[0];
-  };
+  const segs = [];
   let t = START;
   for (let i = 0; i < positions.length; i++) {
     const p0 = positions[i];
-    t += holdAt.get(p0) || 0;
+    const h = holdAt.get(rk(p0)) || 0;
+    t += h;
     const p1 = i + 1 < positions.length ? positions[i + 1] : p0;
     const b0 = bpmAt(p0);
-    const b1 = p1 > p0 ? bpmAt(p1 - 1e-9) : b0;
-    segs.push({ p0, p1, b0, b1, t0: t });
+    const b1 = p1 > p0 ? bpmAt(p1 - 1e-6) : b0;
+    segs.push({ p0, p1, b0, b1, t0: t, h });
     t += integ(b0, b1, p1 - p0, p1 - p0);
   }
-  const T = (x) => {
+  const segIdx = (x) => { let lo = 0, hi = segs.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (segs[mid].p0 <= x + 1e-9) lo = mid; else hi = mid - 1; } return lo; };
+  const T = (x) => { const s = segs[segIdx(x)]; return s.t0 + integ(s.b0, s.b1, s.p1 - s.p0, Math.min(x, s.p1) - s.p0); };
+  const Tend = (x) => T(x) - (breathAt.get(rk(x)) || 0);
+  const posAt = (time) => {
+    if (!(time > segs[0].t0)) return 0;
     let lo = 0, hi = segs.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (segs[mid].p0 <= x + 1e-9) lo = mid; else hi = mid - 1; }
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (segs[mid].t0 - segs[mid].h <= time) lo = mid; else hi = mid - 1; }
     const s = segs[lo];
-    return s.t0 + integ(s.b0, s.b1, s.p1 - s.p0, Math.min(x, s.p1) - s.p0);
+    if (time <= s.t0) return s.p0;
+    const dt = time - s.t0, len = s.p1 - s.p0;
+    let x;
+    if (Math.abs(s.b1 - s.b0) < 1e-9 || len <= 0) x = (dt * s.b0) / uSec;
+    else { const k = (s.b1 - s.b0) / len; x = (s.b0 / k) * (Math.exp((dt * k) / uSec) - 1); }
+    return Math.min(end, s.p0 + Math.max(0, Math.min(len, x)));
   };
-  return { plan, T, end };
+  return { plan, T, Tend, posAt, bpmAt, end };
 }
 
-/** def -> { score, duration, sections, timeAt } (score sorted by t). Throws on syntax errors (caught by checkPiece). */
-export function compilePiece(def) {
-  applyExpression(def);
+/**
+ * def -> { score, duration, sections, marks, timeAt, timeAtPos, positionAt, options, unisons } (score sorted by t).
+ * opts (optional): { tempo: 0.5…1.3, freedom: 0…1.5, articulation: 0…2 }, see normalizeOptions.
+ * The piece definition is never modified. Throws on syntax errors (caught by checkPiece).
+ */
+export function compilePiece(def, options) {
+  const opts = normalizeOptions(options);
+  const perf = performancePlan(def, opts);
   const ev = [];
-  const { plan, T } = timeMap(def);
-  const planIdx = new Map(plan.map((p, i) => [p.bar, i])); // first time each bar is played
-  const timeAt = (bar, at = 0) => { const i = planIdx.get(bar); return i === undefined ? (bar === plan[plan.length - 1].bar + 1 && at === 0 ? T(plan.length * def.meter) : NaN) : T(plan[i].p0 + at); };
+  const { plan, T, Tend, posAt, end } = timeMap(def, perf);
+  const M = def.meter;
+  const planIdx = new Map(); plan.forEach((p, i) => { if (!planIdx.has(p.bar)) planIdx.set(p.bar, i); }); // first time each bar is played
+  const timeAt = (bar, at = 0) => { const i = planIdx.get(bar); return i === undefined ? (bar === plan[plan.length - 1].bar + 1 && at === 0 ? T(plan.length * M) : NaN) : T(plan[i].p0 + at); };
+  /** seconds -> { p (played units), bar, at } */
+  const positionAt = (time) => {
+    const p = posAt(time);
+    const i = Math.max(0, Math.min(plan.length - 1, Math.floor(p / M + 1e-9)));
+    return { p, bar: plan[i].bar, at: Math.round((p - plan[i].p0) * 1000) / 1000 };
+  };
   const regEvent = (t, r) => { const reg = {}; if (r.on && r.on.length) reg.on = [...r.on]; if (r.off && r.off.length) reg.off = [...r.off]; if (r.swell) reg.swell = { ...r.swell }; ev.push({ t, dur: 0, reg }); };
   // registration changes
   for (let i = 0; i < plan.length; i++) {
@@ -854,45 +1171,58 @@ export function compilePiece(def) {
       if (c.piston) ev.push({ t, dur: 0, piston: c.piston });
       if (c.ramp) {
         const { id, from, to, bars } = c.ramp;
-        const t1 = T(Math.min(plan.length * def.meter, p.p0 + (c.at || 0) + bars * def.meter));
+        const t1 = T(Math.min(end, p.p0 + (c.at || 0) + bars * M));
         const steps = Math.max(1, Math.round(bars * 4));
         for (let k = 0; k <= steps; k++) regEvent(t + ((t1 - t) * k) / steps, { swell: { [id]: Math.round((from + ((to - from) * k) / steps) * 1000) / 1000 } });
       }
     }
   }
-  // notes, voice by voice; ties carry over bar lines
+  // articulation: voice / range defaults, scaled by opts.articulation
+  const artRanges = (def.articulation || []).map((r) => ({ ...r, a: posKey(r.from), b: posKey(r.to) }));
+  const voiceMatches = (sel, v) => !sel || (sel === 'pedal' ? v.manual === 4 : sel === 'manuals' ? v.manual !== 4 : String(v.name).includes(sel));
   const orn = def.ornament || {};
-  const maxGap = def.maxGap ?? Infinity;
+  const MIN_DUR = 0.04;
   const arpPos = new Map((def.arpeggios || []).map((a) => [`${a.bar}:${a.at}`, a]));
   const arpGroups = new Map();
   for (const v of def.voices) {
-    const art = v.art ?? 0.97;
+    const ranges = artRanges.filter((r) => voiceMatches(r.voice, v));
+    const dflt = { art: v.art ?? def.art ?? 0.97, maxGap: def.maxGap ?? Infinity, minGap: def.minGap ?? 0.025 };
+    const artAt = (bar, at) => {
+      let r = dflt;
+      for (const x of ranges) if (cmpPos([bar, at], x.a) >= 0 && cmpPos([bar, at], x.b) < 0) r = { art: x.art ?? r.art, maxGap: x.maxGap ?? r.maxGap, minGap: x.minGap ?? r.minGap };
+      return r;
+    };
     let tied = new Map(); // midi -> open note
-    const gapOf = (seg, stacc) => (stacc ? seg * 0.5 : Math.min(maxGap, Math.max(0.025, seg * (1 - art))));
+    const gapOf = (seg, n) => {
+      if (n.stacc) return seg * 0.5;
+      const a = n.art;
+      const g = Math.min(a.maxGap, Math.max(a.minGap, seg * (1 - a.art))) * opts.articulation;
+      return Math.min(Math.max(0.01, g), seg * 0.6, Math.max(0, seg - MIN_DUR));
+    };
     const close = (n) => {
       const seg = n.lastSeg;
-      const gap = Math.min(gapOf(seg, n.stacc), seg * 0.6);
-      const end = n.end;
-      n.dur = Math.max(0.03, end - n.t - gap);
-      if (n.orn) expand(n, end, gap);
-      delete n.end; delete n.lastSeg; delete n.stacc; delete n.orn;
+      const gap = gapOf(seg, n);
+      const e = n.end;
+      n.dur = Math.max(MIN_DUR, e - n.t - gap);
+      if (n.orn) expand(n, e, gap);
+      delete n.end; delete n.lastSeg; delete n.stacc; delete n.orn; delete n.art;
     };
-    const expand = (n, end, gap) => {
+    const expand = (n, e, gap) => {
       const { kind, aux } = n.orn;
-      const total = end - n.t;
+      const total = e - n.t;
       if (kind === 'm') {
         const d = Math.min(orn.mordent ?? 0.075, total / 4);
-        n.dur = d * 0.85;
-        ev.push({ t: n.t + d, dur: d * 0.85, midi: aux, manual: n.manual });
-        ev.push({ t: n.t + 2 * d, dur: Math.max(0.03, total - 2 * d - gap), midi: n.midi, manual: n.manual });
+        n.dur = Math.max(MIN_DUR, d * 0.85);
+        ev.push({ t: n.t + d, dur: Math.max(MIN_DUR, d * 0.85), midi: aux, manual: n.manual });
+        ev.push({ t: n.t + 2 * d, dur: Math.max(MIN_DUR, total - 2 * d - gap), midi: n.midi, manual: n.manual });
       } else {
         let count = Math.max(2, Math.floor(total / (orn.trill ?? 0.09)));
         if (count % 2) count--;
         const L = total / count;
-        n.midi = aux; n.dur = L * 0.85; // the trill starts on the auxiliary
+        n.midi = aux; n.dur = Math.max(MIN_DUR, L * 0.85); // the trill starts on the auxiliary
         for (let k = 1; k < count; k++) {
           const last = k === count - 1;
-          ev.push({ t: n.t + k * L, dur: last ? Math.max(0.03, L - Math.min(gap, L * 0.5)) : L * 0.85, midi: k % 2 ? n.mainMidi : aux, manual: n.manual });
+          ev.push({ t: n.t + k * L, dur: Math.max(MIN_DUR, last ? L - Math.min(gap, L * 0.5) : L * 0.85), midi: k % 2 ? n.mainMidi : aux, manual: n.manual });
         }
       }
       delete n.mainMidi;
@@ -903,7 +1233,7 @@ export function compilePiece(def) {
       if (str === null) { for (const n of tied.values()) close(n); tied = new Map(); continue; }
       let u = 0;
       for (const tok of parseBar(str)) {
-        const t = T(pl.p0 + u), tEnd = T(pl.p0 + u + tok.dur);
+        const t = T(pl.p0 + u), tEnd = Tend(pl.p0 + u + tok.dur);
         const d = tEnd - t;
         const manual = lastKeyAtOrBelow(v.manualFrom, pl.bar, v.manual, u);
         const next = new Map();
@@ -911,7 +1241,7 @@ export function compilePiece(def) {
           for (const m of tok.pitches) {
             let n = tied.get(m);
             if (n && n.manual === manual) { n.end = tEnd; n.lastSeg = d; n.stacc = tok.stacc; tied.delete(m); } else {
-              n = { t, dur: 0, midi: m, manual, end: tEnd, lastSeg: d, stacc: tok.stacc };
+              n = { t, dur: 0, midi: m, manual, end: tEnd, lastSeg: d, stacc: tok.stacc, art: artAt(pl.bar, u) };
               if (tok.orn) { n.orn = tok.orn; n.mainMidi = m; }
               ev.push(n); open.push(n);
               const a = arpPos.get(`${pl.bar}:${u}`);
@@ -931,7 +1261,8 @@ export function compilePiece(def) {
   // arpeggios: roll upwards, keep the ends
   for (const [a, list] of arpGroups) {
     list.sort((x, y) => x.midi - y.midi || x.manual - y.manual);
-    list.forEach((n, k) => { const sh = k * a.step; n.t += sh; n.dur = Math.max(0.05, n.dur - sh); });
+    const step = a.step * Math.min(1.25, Math.max(0.4, opts.freedom)) / opts.tempo;
+    list.forEach((n, k) => { const sh = Math.min(k * step, Math.max(0, n.dur - 0.05)); n.t += sh; n.dur -= sh; });
   }
   // unisons on one key of one manual: play once
   const byKey = new Map();
@@ -945,8 +1276,8 @@ export function compilePiece(def) {
       if (prev && e.t < prev.t + prev.dur - 1e-9) {
         unisons++;
         const endMax = Math.max(prev.t + prev.dur, e.t + e.dur);
-        if (e.t - prev.t < 0.03) { prev.dur = endMax - prev.t; drop.add(e); continue; }
-        prev.dur = Math.max(0.03, e.t - prev.t - 0.03);
+        if (e.t - prev.t < MIN_DUR + 0.035) { prev.dur = endMax - prev.t; drop.add(e); continue; }
+        prev.dur = e.t - prev.t - 0.03;
         e.dur = endMax - e.t;
       }
       prev = e;
@@ -954,13 +1285,30 @@ export function compilePiece(def) {
   }
   const score = drop.size ? ev.filter((e) => !drop.has(e)) : ev;
   score.sort((a, b) => a.t - b.t || (a.dur === 0 ? -1 : 0) - (b.dur === 0 ? -1 : 0));
-  humanize(score, def.expression);
+  humanize(score, def.humanize || def.expression);
   score.sort((a, b) => a.t - b.t || (a.dur === 0 ? -1 : 0) - (b.dur === 0 ? -1 : 0));
   let duration = 0;
   for (const e of score) duration = Math.max(duration, e.t + e.dur);
   const sections = (def.sections || []).map((s) => ({ ...s, time: timeAt(s.bar, s.at || 0) }));
-  (def.sections || []).forEach((s, i) => { s.time = sections[i].time; });
-  return { score, duration, sections, timeAt, unisons };
+  const marks = perf.marks.map(({ pos, ...m }) => ({ ...m, time: timeAt(m.bar, m.at || 0) }));
+  return { score, duration, sections, marks, timeAt, timeAtPos: T, positionAt, options: opts, unisons };
+}
+
+/** Tiny human irregularities: chords are rolled minimally bottom-up, onsets vary by a few ms. Deterministic; ends stay. */
+function humanize(score, ex) {
+  if (!ex || !(ex.jitter || ex.spread)) return;
+  let seed = 565; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const notes = score.filter((e) => e.midi != null);
+  for (let i = 0; i < notes.length;) {
+    let j = i; while (j < notes.length && notes[j].t - notes[i].t < 1e-4) j++;
+    const grp = notes.slice(i, j).sort((x, y) => x.midi - y.midi);
+    grp.forEach((n, k) => {
+      const want = (grp.length > 2 ? Math.min(ex.spreadMax ?? 0.045, k * (ex.spread || 0)) : 0) + rnd() * (ex.jitter || 0);
+      const shift = Math.max(0, Math.min(want, n.dur * 0.25, n.dur - 0.04));
+      n.t += shift; n.dur -= shift;
+    });
+    i = j;
+  }
 }
 
 /** Initial registration snapshot of a piece for the demo player. */
@@ -1022,8 +1370,18 @@ export function checkPiece(def) {
   }
   // tempo, holds
   if (!(def.bpm >= def.tempoRange[0] && def.bpm <= def.tempoRange[1])) P(`Tempo ${def.bpm} außerhalb ${def.tempoRange}`);
-  for (const v of Object.values(def.tempo || {})) for (const x of [].concat(v)) if (!(x >= 8 && x <= def.tempoRange[1])) P(`Tempowechsel ${x} unplausibel`);
-  for (const [k, s] of Object.entries(def.holds || {})) if (!(s > 0 && s <= 5) || !Number.isFinite(posKey(k)[1])) P(`Halt ${k}: ${s} s unplausibel`);
+  const tMax = def.tempoMax ?? def.tempoRange[1];
+  const validPos = (k) => { const [b, a] = posKey(k); return Number.isInteger(b) && b >= 1 && Number.isFinite(a) && a >= 0 && a <= def.meter; };
+  for (const [k, v] of Object.entries(def.tempo || {})) {
+    if (!validPos(k)) P(`Tempo-Position ${k} unlesbar`);
+    for (const x of [].concat(v)) if (!(x >= 8 && x <= tMax)) P(`Tempowechsel ${k}: ${x} unplausibel`);
+  }
+  for (const m of def.marks || []) if (!(m.bpm >= 8 && m.bpm <= tMax) || !validPos(`${m.bar}:${m.at || 0}`)) P(`Tempoangabe ${m.label} T. ${m.bar} unplausibel`);
+  for (const [k, s] of Object.entries(def.holds || {})) if (!(s > 0 && s <= 5) || !validPos(k)) P(`Halt ${k}: ${s} s unplausibel`);
+  for (const [k, s] of Object.entries(def.breaths || {})) if (!(s > 0 && s <= 3) || !validPos(k)) P(`Atem ${k}: ${s} s unplausibel`);
+  for (const e of def.entries || []) if (!validPos(e.at) || !((e.breath || 0) <= 1 && (e.first || 0) <= 1)) P(`Einsatz ${e.at} unplausibel`);
+  for (const g of def.agogic || []) if (!validPos(g.from) || !validPos(g.to) || cmpPos(posKey(g.from), posKey(g.to)) >= 0 || !(g.depth >= 0 && g.depth <= 0.5) || !((g.every ?? 12) > (g.len ?? 3))) P(`Agogik ${g.from}–${g.to} unplausibel`);
+  for (const r of def.articulation || []) if (!validPos(r.from) || !validPos(r.to) || cmpPos(posKey(r.from), posKey(r.to)) >= 0 || (r.art !== undefined && !(r.art > 0.3 && r.art <= 1))) P(`Artikulation ${r.from}–${r.to} unplausibel`);
   // bars: syntax, length, pitch classes, compass
   const played = new Set(def.form.flatMap((s) => Array.from({ length: s.to - s.from + 1 }, (_, i) => s.from + i)));
   stats.bars = def.form.reduce((a, s) => a + s.to - s.from + 1, 0);

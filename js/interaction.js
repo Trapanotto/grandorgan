@@ -23,7 +23,7 @@
 import { createOrganAudio, voiceKey } from './audio.js';
 import { META, STOPS, COUPLERS, ACCESSORIES, stopById, stopsOfDivision } from './stoplist.js';
 import { parseMidiFile, midiToScore, formatTime, MIDI_MAX_SECONDS, MIDI_MAX_POLYPHONY, MIDI_MAX_BYTES } from './demos.js';
-import { PIECES, compilePiece, pieceRegistration } from './pieces.js';
+import { PIECES, compilePiece, pieceRegistration, normalizeOptions, DEFAULT_OPTIONS } from './pieces.js';
 export { parseMidiFile, midiToScore, splitPedal, foldIntoCompass, capPolyphony, removeOverlaps, formatTime, MIDI_MAX_SECONDS, MIDI_MAX_POLYPHONY } from './demos.js';
 
 export const MANUAL_CHOIR = 0;
@@ -969,9 +969,38 @@ export function scoreToTimeline(score) {
 // The complete Toccata and Fugue BWV 565 (note data, source and compiler in pieces.js).
 // Their registration also sets swell pedals; score events { reg: { on, off, swell } }
 // change the registration mid-piece. Everything is restored afterwards.
+// compile(opts) takes the performance options of compilePiece ({ tempo, freedom, articulation });
+// sections: [{ title, bar, at }] (start points offered as "ab …").
 export const DEMO_PIECES = [
-  ...PIECES.map((def) => ({ id: def.id, title: def.title, subtitle: def.subtitle, composer: def.composer, dates: def.dates, source: def.source || null, build: () => compilePiece(def).score, registration: pieceRegistration(def) })),
+  ...PIECES.map((def) => ({
+    id: def.id, title: def.title, subtitle: def.subtitle, composer: def.composer, dates: def.dates, source: def.source || null,
+    build: (opts) => compilePiece(def, opts).score, compile: (opts) => compilePiece(def, opts), registration: pieceRegistration(def),
+    sections: (def.sections || []).map((s) => ({ title: s.title, bar: s.bar, at: s.at || 0 })),
+  })),
 ];
+
+// ---- performance controls of the built-in pieces (Tempo / Freiheit / Artikulation) ----------
+export const PERFORMANCE_STORAGE_KEY = 'rah-orgel-interpretation';
+export const PERFORMANCE_CONTROLS = [
+  { id: 'tempo', label: 'Tempo', min: 50, max: 130, step: 1, title: 'Skaliert alle Tempi (100 % = Grundtempo)' },
+  { id: 'freedom', label: 'Freiheit', min: 0, max: 150, step: 5, title: 'Rubato, Fermaten und Atempausen (0 % = metronomisch)' },
+  { id: 'articulation', label: 'Artikulation', min: 0, max: 200, step: 5, title: 'Pausen zwischen den Tönen: links gebunden, rechts abgesetzt', lo: 'gebunden', hi: 'abgesetzt' },
+];
+/** {tempo, freedom, articulation} (fractions) from a storage-like object; defaults on any problem */
+export function loadPerformanceOptions(storage) {
+  let o = {};
+  try { const s = storage && storage.getItem(PERFORMANCE_STORAGE_KEY); if (s) o = JSON.parse(s) || {}; } catch { o = {}; }
+  return normalizeOptions(o);
+}
+export function savePerformanceOptions(storage, opts) {
+  try { if (storage) storage.setItem(PERFORMANCE_STORAGE_KEY, JSON.stringify(normalizeOptions(opts))); } catch { /* quota / private mode */ }
+}
+/** the section ({ title, … }) a written position lies in */
+export function sectionAt(sections, bar, at = 0) {
+  let cur = null;
+  for (const s of sections || []) if (bar > s.bar || (bar === s.bar && at >= (s.at || 0))) cur = s;
+  return cur || (sections && sections[0]) || null;
+}
 
 /**
  * Demo auto-player (pure; time is passed in, in seconds).
@@ -991,18 +1020,46 @@ export function createDemoPlayer({ book, capture, restore, applyRegistration, pr
   let elapsed = 0;
   let index = 0;
   let saved = null;
+  let offset = 0; // score time at startTime (start / reload in the middle of a piece)
   function load(p) {
     piece = p || defaultPiece;
     timeline = piece.timeline || scoreToTimeline(piece.score || []);
     duration = timeline.length ? timeline[timeline.length - 1].time : 0;
   }
-  function start(p) {
+  /** jump to score time `at`: registration events and pistons up to there are applied in order,
+   *  notes sounding at `at` are pressed (their note-offs follow in the timeline). */
+  function seek(at) {
+    index = 0;
+    const held = new Map();
+    while (index < timeline.length && timeline[index].time <= at + 1e-6) {
+      const e = timeline[index++];
+      if (e.piston) { if (pressPiston) pressPiston(e.piston); } else if (e.reg) { if (applyChange) applyChange(e.reg); } else {
+        const k = `${e.manual}:${e.midi}`;
+        if (e.on) held.set(k, e); else held.delete(k);
+      }
+    }
+    for (const e of held.values()) book.press(source, e.midi, e.manual);
+    offset = at; elapsed = at; startTime = null;
+  }
+  /** start(piece?, { at }?) — at: score time to begin from (seconds) */
+  function start(p, { at = 0 } = {}) {
     if (playing) stop();
     load(p);
-    playing = true; startTime = null; index = 0; elapsed = 0;
+    playing = true; startTime = null; index = 0; elapsed = 0; offset = 0;
     saved = !piece.keepRegistration && capture ? capture() : null;
     if (!piece.keepRegistration && applyRegistration && piece.registration) applyRegistration(piece.registration);
+    if (at > 0) seek(Math.min(at, duration));
     if (onState) onState(true, piece);
+  }
+  /** replace the running piece by `p` (e.g. re-compiled) and continue at its score time `at`;
+   *  all notes of the old score are released first, the saved user registration is kept. */
+  function reload(p, at) {
+    if (!playing) { start(p, { at }); return; }
+    book.releaseSource(source);
+    load(p);
+    if (!piece.keepRegistration && applyRegistration && piece.registration) applyRegistration(piece.registration);
+    seek(Math.max(0, Math.min(at, duration)));
+    if (onState) onState(true, piece, true);
   }
   function stop() {
     if (!playing) return;
@@ -1014,7 +1071,7 @@ export function createDemoPlayer({ book, capture, restore, applyRegistration, pr
   }
   function update(now) {
     if (!playing) return;
-    if (startTime === null) startTime = now;
+    if (startTime === null) startTime = now - offset;
     const t = now - startTime;
     elapsed = t;
     while (playing && index < timeline.length && timeline[index].time <= t) {
@@ -1025,8 +1082,10 @@ export function createDemoPlayer({ book, capture, restore, applyRegistration, pr
     if (playing && index >= timeline.length && t > duration + 0.4) stop();
   }
   return {
-    start, stop, update,
+    start, stop, update, reload,
     toggle: (p) => (playing ? stop() : start(p)),
+    /** current score time (s) */
+    time: () => elapsed,
     isPlaying: () => playing,
     piece: () => piece,
     stopsOnUserInput: () => playing && !piece.keepOnUserInput,
@@ -1271,6 +1330,19 @@ const CSS = `
 .rah-now-bar[hidden] { display: none; }
 .rah-now-fill { display: block; height: 100%; width: 0; background: #d9a441; }
 .rah-now-note { font-size: 11.5px; font-style: italic; color: rgba(240, 230, 210, 0.6); }
+.rah-now-pos { font-size: 12px; font-variant-numeric: tabular-nums; color: #f3e3bd; }
+.rah-now-pos[hidden], .rah-now-ctl[hidden] { display: none; }
+.rah-now-ctl { pointer-events: auto; display: flex; flex-direction: column; gap: 3px; padding-top: 2px; }
+.rah-now-row { display: grid; grid-template-columns: 78px 1fr 42px; align-items: center; gap: 6px; font-size: 12px; color: rgba(240, 230, 210, 0.85); }
+.rah-now-sl { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.rah-now-sl small { font-size: 10px; color: rgba(240, 230, 210, 0.55); }
+.rah-now-range { flex: 1; min-width: 0; width: 100%; accent-color: #d9a441; }
+.rah-now-range:focus-visible { outline: 2px solid #f3d48c; outline-offset: 2px; }
+.rah-now-val { text-align: right; font-variant-numeric: tabular-nums; color: #f3d48c; }
+.rah-now-btns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.rah-now-btn { padding: 3px 8px; font-size: 12px; }
+.rah-mi-sub { padding-left: 26px; }
+.rah-mi-sub .rah-mi-t { font-size: 13px; }
 .rah-now.rah-error { border-color: #e48a78; }
 .rah-now.rah-error .rah-now-t { color: #ff9f8a; }
 .rah-drop { position: absolute; inset: 0; z-index: 20; pointer-events: none; display: flex; align-items: center; justify-content: center; background: rgba(10, 6, 4, 0.55); border: 3px dashed rgba(243, 212, 140, 0.8); }
@@ -1333,6 +1405,7 @@ const CSS = `
 .rah-tk[hidden] { display: none; }
 .rah-root:has(.rah-hint.rah-gone) > .rah-tk { --tk-top: 116px; }
 @media (max-width: 1199px) { .rah-root:has(> .rah-now:not([hidden])) > .rah-tk { --tk-bottom: 160px; } }
+@media (max-width: 1199px) { .rah-root:has(> .rah-now:not([hidden]) .rah-now-ctl:not([hidden])) > .rah-tk { --tk-bottom: 300px; } }
 .rah-tk.rah-collapsed { width: auto; }
 .rah-tk.rah-collapsed .rah-tk-body { display: none; }
 .rah-tk.rah-collapsed .rah-chev { transform: rotate(-90deg); }
@@ -1446,6 +1519,7 @@ const HELP_HTML_CONTROLS = `
     <ul>${DEMO_PIECES.map((p) => `<li><b>${p.title}</b> – ${p.subtitle}${p.source ? ` <small>(Quelle: ${p.source.credit}, ${p.source.licence})</small>` : ''}</li>`).join('')}</ul>
     Vollständige Toccata und Fuge (143 Takte, rund 8½ Minuten), maschinell aus dem gemeinfreien Mutopia-Notensatz übernommen und Ton für Ton dagegen geprüft. Tempi, Fermaten, Verzierungen, Manualwechsel und die Registrierung (Plenum, leichtere Fuge, Schluss mit 32′ und Tubas) sind für dieses Modell eingerichtet.
     Die eigene Registrierung (auch die Schwelltritte) wird danach wiederhergestellt; mitspielen ist möglich – nur „■ Stopp“ oder Esc beendet die Demo.</dd>
+  <dt>Interpretation</dt><dd>Beim eingebauten Stück zeigt die Box Teil und Takt und drei Regler: <b>Tempo</b> (50–130 %, alle Tempi), <b>Freiheit</b> (0–150 %: Rubato, Fermaten und Atempausen; 0 % = metronomisch) und <b>Artikulation</b> (links gebunden, rechts abgesetzt). Änderungen gelten sofort an derselben Stelle im Stück und bleiben gespeichert; „Zurücksetzen“ stellt alles auf 100 %. „ab Fuge“ / „ab Schluss“ springen (auch im Demo-Menü). Mit der Tastatur: ${K('Tab')} zu den Reglern, ${K('←')} ${K('→')} / ${K('Bild↑')} ${K('Bild↓')} / ${K('Pos1')} ${K('Ende')} verstellen.</dd>
   <dt>Eigene MIDI-Datei</dt><dd>„Eigene MIDI-Datei laden…“ im Menü oder eine .mid/.midi-Datei einfach auf die Seite ziehen. Die Datei wird nur im Browser gelesen – sie bleibt auf deinem Gerät und wird weder hochgeladen noch gespeichert. Sie spielt mit der <b>aktuellen</b> Registrierung: Register dürfen währenddessen gezogen und eigene Töne gespielt werden, nur „■ Stopp“ oder ${K('Esc')} beendet sie.</dd>
   <dt>Zuordnung</dt><dd>Mehrere MIDI-Kanäle bzw. Spuren: 1. → Great, 2. → Swell, 3. → Choir, 4. → Solo (weitere → Great); ab drei Stimmen geht eine tiefe Basstimme ins Pedal. Sonst übernimmt das Pedal die tiefste Stimme unter c (MIDI 48). Kanal 10 (Schlagzeug) wird ignoriert; Töne außerhalb des Umfangs werden oktaviert (Manuale C–c′′′′, Pedal C–g′).</dd>
   <dt>Grenzen</dt><dd>Standard-MIDI-Dateien Format 0 und 1 (bis 4 MB); höchstens ${MIDI_MAX_POLYPHONY} gleichzeitige Töne (überzählige Mittelstimmen werden gekürzt), höchstens ${MIDI_MAX_SECONDS / 60} Minuten Wiedergabe. Tempowechsel werden berücksichtigt, Anschlagstärke, Pedal-, Programm- und Controller-Befehle nicht.</dd>
@@ -1648,9 +1722,57 @@ export function initInteraction(ctx) {
     if (p.notices && p.notices.length) status(p.notices.join(' '));
     demo.start(p);
   }
-  function playBuiltIn(id) {
+  // performance options of the built-in pieces (sliders in the now-playing box), persisted
+  let perfOpts = loadPerformanceOptions(storage);
+  const builtInPiece = (def, compiled) => ({ id: def.id, title: def.title, score: compiled.score, registration: def.registration, keepOnUserInput: true, builtIn: def, compiled });
+  /** play a built-in piece, optionally from one of its sections (title, e.g. 'Fuge') */
+  function playBuiltIn(id, from = null) {
     const def = DEMO_PIECES.find((x) => x.id === id) || DEMO_PIECES[0];
-    playPiece({ id: def.id, title: def.title, score: def.build(), registration: def.registration, keepOnUserInput: true });
+    const compiled = def.compile(perfOpts);
+    const sec = from ? compiled.sections.find((s) => s.title === from) : null;
+    const at = sec && sec.time > 1 ? Math.max(0, sec.time - 0.3) : 0;
+    audio.unlock();
+    closeDemoMenu(false);
+    releaseUserNotes();
+    demo.start(builtInPiece(def, compiled), { at });
+  }
+  /** jump inside the running built-in piece to a section */
+  function jumpToSection(title) {
+    const p = demo.piece();
+    if (!demo.isPlaying() || !p.builtIn) { playBuiltIn(DEMO_PIECES[0].id, title); return; }
+    const sec = p.compiled.sections.find((s) => s.title === title);
+    if (sec) demo.reload(p, sec.time > 1 ? sec.time - 0.3 : 0);
+  }
+  /** new options: re-compile the running built-in piece and continue at the same musical position */
+  function setPerformanceOptions(next, { persist = true } = {}) {
+    perfOpts = normalizeOptions({ ...perfOpts, ...next });
+    if (persist) savePerformanceOptions(storage, perfOpts);
+    syncPerformanceControls();
+    const p = demo.isPlaying() ? demo.piece() : null;
+    if (!p || !p.builtIn) return;
+    const pos = p.compiled.positionAt(demo.time());
+    const compiled = p.builtIn.compile(perfOpts);
+    demo.reload(builtInPiece(p.builtIn, compiled), compiled.timeAtPos(pos.p));
+  }
+  let recompileTimer = null;
+  function schedulePerformanceOptions(next, delay = 220) {
+    clearTimeout(recompileTimer);
+    recompileTimer = setTimeout(() => setPerformanceOptions(next), delay);
+  }
+  function syncPerformanceControls() {
+    for (const c of PERFORMANCE_CONTROLS) {
+      const input = ui.perf && ui.perf[c.id];
+      if (!input) continue;
+      showPerformanceValue(c.id, Math.round(perfOpts[c.id] * 100));
+    }
+  }
+  function showPerformanceValue(id, v) {
+    const input = ui.perf && ui.perf[id];
+    if (!input) return;
+    if (+input.value !== v) input.value = String(v);
+    ui.perf[`${id}Out`].textContent = `${v} %`;
+    const c = PERFORMANCE_CONTROLS.find((x) => x.id === id);
+    input.setAttribute('aria-valuetext', c && c.lo ? `${v} Prozent (0 = ${c.lo}, 200 = ${c.hi})` : `${v} Prozent`);
   }
   /** bytes -> play; returns { ok, error? }. Never throws. */
   function playMidiBytes(name, bytes) {
@@ -1683,15 +1805,34 @@ export function initInteraction(ctx) {
     ui.nowTitle.textContent = piece.title;
     ui.nowNote.textContent = piece.keepRegistration ? 'Spielt mit deiner Registrierung – Register dürfen gezogen werden. Die Datei bleibt auf deinem Gerät.' : 'Mitspielen ist möglich. Registrierung wird danach wiederhergestellt; „■ Stopp“ oder Esc beendet die Demo.';
     if (piece.notices && piece.notices.length) ui.nowNote.textContent += ' ' + piece.notices.join(' ');
+    if (piece.builtIn) ui.nowNote.textContent = 'Regler wirken sofort und bleiben gespeichert · Mitspielen möglich · Esc beendet.';
     ui.nowBar.hidden = false;
+    if (ui.nowCtl) ui.nowCtl.hidden = !piece.builtIn;
+    if (ui.nowPos) { ui.nowPos.hidden = !piece.builtIn; nowPosText = ''; }
+    syncPerformanceControls();
     nowShown = -1;
     updateNow();
+  }
+  let nowPosText = '';
+  /** "Fuge · T. 54 · Fuga" for the running built-in piece */
+  function nowPosition() {
+    const p = demo.piece();
+    if (!p || !p.builtIn) return '';
+    const pos = p.compiled.positionAt(demo.time());
+    const sec = sectionAt(p.compiled.sections, pos.bar, pos.at);
+    let mark = null;
+    for (const m of p.compiled.marks || []) if (pos.bar > m.bar || (pos.bar === m.bar && pos.at >= (m.at || 0))) mark = m;
+    return [sec ? sec.title : '', `Takt ${pos.bar}`, mark ? mark.label : ''].filter(Boolean).join(' · ');
   }
   function hideNow() { if (ui.now && !ui.now.classList.contains('rah-error')) ui.now.hidden = true; }
   function updateNow() {
     if (!ui.now || ui.now.hidden || !demo.isPlaying()) return;
     const p = demo.progress();
     const sec = Math.floor(p.elapsed);
+    if (ui.nowPos && !ui.nowPos.hidden) {
+      const txt = nowPosition();
+      if (txt !== nowPosText) { nowPosText = txt; ui.nowPos.textContent = txt; }
+    }
     if (sec === nowShown && ui.nowFill.style.width) { ui.nowFill.style.width = `${(p.fraction * 100).toFixed(1)}%`; return; }
     nowShown = sec;
     ui.nowTime.textContent = `${formatTime(p.elapsed)} / ${formatTime(p.duration)}`;
@@ -1708,6 +1849,8 @@ export function initInteraction(ctx) {
     ui.nowTime.textContent = '';
     ui.nowNote.textContent = msg;
     ui.nowBar.hidden = true;
+    if (ui.nowCtl) ui.nowCtl.hidden = true;
+    if (ui.nowPos) ui.nowPos.hidden = true;
     clearTimeout(errTimer);
     errTimer = setTimeout(() => { ui.now.classList.remove('rah-error'); if (!demo.isPlaying()) ui.now.hidden = true; }, 7000);
   }
@@ -1742,7 +1885,7 @@ export function initInteraction(ctx) {
     if (!it) return;
     const action = it.getAttribute('data-action');
     if (action === 'file') { closeDemoMenu(true); ui.fileInput?.click(); return; }
-    playBuiltIn(it.getAttribute('data-piece'));
+    playBuiltIn(it.getAttribute('data-piece'), it.getAttribute('data-from'));
   }
 
   function userPress(source, midi, manual) {
@@ -2700,7 +2843,10 @@ export function initInteraction(ctx) {
       return it;
     };
     menu.append(el('div', { class: 'rah-mh', text: 'Demo · gemeinfrei, notengetreu nach Mutopia' }));
-    for (const p of DEMO_PIECES) menu.append(item({ 'data-piece': p.id }, `▶ ${p.title}`, p.subtitle));
+    for (const p of DEMO_PIECES) {
+      menu.append(item({ 'data-piece': p.id }, `▶ ${p.title}`, p.subtitle));
+      for (const s of p.sections.slice(1)) menu.append(item({ 'data-piece': p.id, 'data-from': s.title, class: 'rah-mi rah-mi-sub' }, `▶ ab ${s.title}`, `${p.title}, ab Takt ${s.bar}`));
+    }
     menu.append(el('div', { class: 'rah-msep', role: 'separator' }));
     menu.append(item({ 'data-action': 'file' }, 'Eigene MIDI-Datei laden…', `.mid / .midi, auch per Ziehen & Ablegen · spielt mit deiner Registrierung · max. ${MIDI_MAX_SECONDS / 60} Minuten`));
     menu.append(el('p', { class: 'rah-mnote', text: 'Die Datei bleibt auf deinem Gerät – nichts wird hochgeladen oder gespeichert.' }));
@@ -2741,9 +2887,31 @@ export function initInteraction(ctx) {
     ui.nowFill = el('span', { class: 'rah-now-fill' });
     ui.nowBar = el('span', { class: 'rah-now-bar', role: 'progressbar', 'aria-label': 'Fortschritt', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, [ui.nowFill]);
     ui.nowNote = el('span', { class: 'rah-now-note' });
-    ui.now = el('div', { class: 'rah-now rah-glass', role: 'status', 'aria-live': 'polite' }, [el('span', { class: 'rah-now-h' }, [ui.nowTitle, ui.nowTime]), ui.nowBar, ui.nowNote]);
+    ui.nowPos = el('span', { class: 'rah-now-pos' });
+    ui.nowPos.hidden = true;
+    // performance controls (built-in pieces): Tempo, Freiheit, Artikulation; start points; reset
+    ui.perf = {};
+    const ctlRows = PERFORMANCE_CONTROLS.map((c) => {
+      const input = el('input', { type: 'range', class: 'rah-now-range', id: `rah-perf-${c.id}`, min: String(c.min), max: String(c.max), step: String(c.step), value: '100', title: c.title, 'aria-label': c.label });
+      const out = el('span', { class: 'rah-now-val', 'aria-hidden': 'true', text: '100 %' });
+      input.addEventListener('input', () => { showPerformanceValue(c.id, +input.value); schedulePerformanceOptions({ [c.id]: +input.value / 100 }); });
+      input.addEventListener('change', () => { clearTimeout(recompileTimer); setPerformanceOptions({ [c.id]: +input.value / 100 }); });
+      ui.perf[c.id] = input; ui.perf[`${c.id}Out`] = out;
+      const label = el('label', { class: 'rah-now-lbl', for: `rah-perf-${c.id}`, text: c.label, title: c.title });
+      const slider = c.lo ? el('span', { class: 'rah-now-sl' }, [el('small', { text: c.lo }), input, el('small', { text: c.hi })]) : el('span', { class: 'rah-now-sl' }, [input]);
+      return el('div', { class: 'rah-now-row' }, [label, slider, out]);
+    });
+    const smallBtn = (text, title, fn) => { const b = el('button', { class: 'rah-btn rah-now-btn', type: 'button', text, title }); b.addEventListener('click', fn); return b; };
+    const jumps = (DEMO_PIECES[0] ? DEMO_PIECES[0].sections : []).map((s) => smallBtn(`ab ${s.title}`, `Springe zu: ${s.title} (Takt ${s.bar})`, () => jumpToSection(s.title)));
+    const reset = smallBtn('Zurücksetzen', 'Tempo, Freiheit und Artikulation auf 100 %', () => { clearTimeout(recompileTimer); setPerformanceOptions({ ...DEFAULT_OPTIONS }); });
+    ui.nowCtl = el('div', { class: 'rah-now-ctl', role: 'group', 'aria-label': 'Interpretation' }, [...ctlRows, el('div', { class: 'rah-now-btns' }, [...jumps, reset])]);
+    ui.nowCtl.hidden = true;
+    // keys inside the controls do not play notes / pistons (Esc still stops the demo)
+    ui.nowCtl.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation(); });
+    ui.now = el('div', { class: 'rah-now rah-glass' }, [el('span', { class: 'rah-now-h', role: 'status', 'aria-live': 'polite' }, [ui.nowTitle, ui.nowTime]), ui.nowBar, ui.nowPos, ui.nowCtl, ui.nowNote]);
     ui.now.hidden = true;
     root.append(ui.now);
+    syncPerformanceControls();
 
     // drag & drop of a MIDI file anywhere on the page
     ui.drop = el('div', { class: 'rah-drop', 'aria-hidden': 'true' }, [el('div', { class: 'rah-drop-box' }, [el('b', { text: 'MIDI-Datei hier ablegen' }), el('span', { text: 'Sie wird auf der Orgel gespielt und bleibt auf deinem Gerät.' })])]);
