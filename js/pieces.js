@@ -132,38 +132,38 @@ const BWV565 = {
     credit: 'Mutopia Project, „Toccata and Fugue in D Minor“ BWV 565 (Mutopia-2011/09/11-1780), LilyPond-Satz nach der Bach-Gesellschaft-Ausgabe 1867',
     short: 'Mutopia Project (gemeinfrei)',
   },
-  key: 'd-Moll', unit: 1 / 12, meter: 48, bpm: 80, tempoRange: [76, 88],
+  key: 'd-Moll', unit: 1 / 12, meter: 48, bpm: 70, tempoRange: [60, 88],
   sections: [{ title: 'Toccata', bar: 1 }, { title: 'Fuge', bar: 30, at: 24 }, { title: 'Schluss', bar: 127 }],
   tempo: {
-    1: 50, //                Adagio
-    4: 80, //                Prestissimo
-    11: [80, 60], //         cadence into the fermata of bar 12
-    '12:12': 72, //          semiquavers over the repeated a′
-    16: 56, //               figures with demisemiquavers
-    18: 52, '21:24': [52, 44],
-    '22:24': 80, //          Prestissimo (triplets)
-    '27:24': 56, 28: 52, 29: [52, 40], //  closing chords of the Toccata
-    '30:24': 80, //          Fuge
-    126: [80, 60],
-    '127:24': 60, //         Recitativo
-    130: 32, //              Adagissimo
-    '133:24': 72, //         Presto
-    '136:36': 40, //         Adagio
-    137: 66, 140: [66, 50], // Vivace
-    141: 30, 142: [30, 26], 143: 28, // Molto adagio
+    1: 40, //                Adagio (broad, cathedral-style reading)
+    4: 66, //                Prestissimo
+    11: [66, 46], //         cadence into the fermata of bar 12
+    '12:12': 60, //          semiquavers over the repeated a′
+    16: 46, //               figures with demisemiquavers
+    18: 44, '21:24': [44, 34],
+    '22:24': 66, //          Prestissimo (triplets)
+    '27:24': 44, 28: 40, 29: [40, 28], //  closing chords of the Toccata
+    '30:24': 70, //          Fuge
+    126: [70, 48],
+    '127:24': 48, //         Recitativo
+    130: 26, //              Adagissimo
+    '133:24': 60, //         Presto
+    '136:36': 32, //         Adagio
+    137: 56, 140: [56, 40], // Vivace
+    141: 24, 142: [24, 20], 143: 22, // Molto adagio
   },
   holds: {
-    '1:6': 0.9, '1:24': 0.6, '1:30': 0.9, '2:0': 0.6, //   opening: fermata a, fermata rest
-    '2:6': 0.9, '2:24': 0.6, //                            third statement
-    '5:24': 0.5, '7:24': 0.5, //                           rests after the Prestissimo figures
-    '12:12': 1.2, //                                       d minor chord
-    '30:24': 0.5, //                                       breath before the fugue subject (added)
-    '127:24': 1.5, '133:24': 1.5, //                       deceptive cadence; Adagissimo chord
-    '144:0': 1.5, //                                         final chord
+    '1:6': 1.9, '1:24': 1.1, '1:30': 1.9, '2:0': 1.1, //   opening: fermata a, fermata rest
+    '2:6': 2.2, '2:24': 1.3, //                            third statement
+    '5:24': 0.9, '7:24': 0.9, //                           rests after the Prestissimo figures
+    '12:12': 2.6, //                                       d minor chord
+    '30:24': 1.2, //                                       breath before the fugue subject (added)
+    '127:24': 2.6, '133:24': 2.8, //                       deceptive cadence; Adagissimo chord
+    '144:0': 4.5, //                                         final chord
   },
-  maxGap: 0.12,
-  ornament: { mordent: 0.075, trill: 0.09 },
-  arpeggios: [{ bar: 2, at: 36, step: 0.09 }],
+  maxGap: 0.04, // legato: only a breath between notes
+  ornament: { mordent: 0.105, trill: 0.1 },
+  arpeggios: [{ bar: 2, at: 36, step: 0.16 }],
   scale: ['d', 'e', 'f', 'g', 'a', 'bb', 'c', 'c#', 'b'],
   accidentals: { eb: 'Neapolitaner / c-Moll- und g-Moll-Episoden', f: '', 'f#': 'g-Moll (Dominante D-Dur)', 'g#': 'Leitton zu a (Dominante A-Dur)', ab: 'c-Moll-Episode (Takte 86–99), Triller a♭', b: '' },
   form: [{ from: 1, to: 143 }],
@@ -179,6 +179,8 @@ const BWV565 = {
       // Pedal: 16′ chorus + reeds
       'pedal-open-wood-i', 'pedal-open-diapason-i', 'pedal-violone', 'pedal-principal', 'pedal-octave-wood', 'pedal-super-octave',
       'pedal-mixture', 'pedal-ophicleide', 'pedal-trombone',
+      // weight for the opening: 32′ flue and the Great chorus reeds
+      'pedal-double-open-wood', 'great-tromba', 'great-harmonic-trumpet',
     ],
     couplers: ['swell-to-great', 'great-to-pedal', 'swell-to-pedal'], tremulants: [],
     swell: { 'swell-swell-pedal': 1, 'solo-swell-pedal': 0.7 },
@@ -189,7 +191,8 @@ const BWV565 = {
       bar: 30, at: 24,
       off: ['great-double-open-diapason', 'great-open-diapason-1', 'great-octave-quint', 'great-fifteenth', 'great-mixture', 'great-fourniture',
         'swell-mixture', 'swell-double-trumpet', 'swell-clarion', 'choir-mixture',
-        'pedal-open-wood-i', 'pedal-octave-wood', 'pedal-mixture', 'pedal-ophicleide', 'pedal-trombone'],
+        'pedal-open-wood-i', 'pedal-octave-wood', 'pedal-mixture', 'pedal-ophicleide', 'pedal-trombone',
+        'pedal-double-open-wood', 'great-tromba', 'great-harmonic-trumpet'],
       on: ['pedal-sub-bass'],
       swell: { 'swell-swell-pedal': 0.6 },
     },
@@ -806,7 +809,7 @@ export function compilePiece(def) {
   const arpPos = new Map((def.arpeggios || []).map((a) => [`${a.bar}:${a.at}`, a]));
   const arpGroups = new Map();
   for (const v of def.voices) {
-    const art = v.art ?? 0.92;
+    const art = v.art ?? 0.97;
     let tied = new Map(); // midi -> open note
     const gapOf = (seg, stacc) => (stacc ? seg * 0.5 : Math.min(maxGap, Math.max(0.025, seg * (1 - art))));
     const close = (n) => {

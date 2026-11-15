@@ -28,7 +28,7 @@
 //      registration signature, held notes re-voiced with a 30 ms crossfade
 //      when stops, couplers or tremulants change.
 //      Graph: voices → [tremulant gain] → swell box (gain + lowpass) → mix →
-//      dry + hall convolver (≈4.5 s) → limiter → master.
+//      dry + hall convolver (≈6.5 s) → limiter → master.
 // ---------------------------------------------------------------------------
 
 import {
@@ -515,7 +515,7 @@ export function fillImpulse(left, right, sampleRate, rt60 = 4.5) {
 // ---------------------------------------------------------------------------
 const VOICE_LEVEL = 0.24;     // output of a note with rank power 1 (before the box)
 const GAMMA = 0.62;           // loudness compression across registrations (L -> L^GAMMA)
-const RELEASE_TC = 0.05;      // ~150 ms release
+const RELEASE_TC = 0.085;     // ~250 ms release (pipes speak off into the room)
 const XFADE_TC = 0.01;        // ~30 ms crossfade when re-voicing
 const TREM = { orchestral: { rate: 5.8 }, swell: { rate: 5.3 }, solo: { rate: 6.1 } };
 const TREM_AMP = 0.13;
@@ -532,7 +532,7 @@ export function createOrganAudio() {
   let failed = false;
   let unlockStamp = -1e9;
   let volume = 0.8;
-  let reverb = 0.45;
+  let reverb = 0.6;
   const reg = { stops: new Set(), couplers: new Set() };
   const tremOn = new Set();                       // division ids
   const swell = { orchestral: 0.7, swell: 0.7, solo: 0.7 };
@@ -560,9 +560,9 @@ export function createOrganAudio() {
     const conv = ac.createConvolver();
     const comp = ac.createDynamicsCompressor();
     const master = ac.createGain();
-    const len = Math.floor(ac.sampleRate * 5);
+    const len = Math.floor(ac.sampleRate * 7.5);
     const ir = ac.createBuffer(2, len, ac.sampleRate);
-    fillImpulse(ir.getChannelData(0), ir.getChannelData(1), ac.sampleRate, 4.5);
+    fillImpulse(ir.getChannelData(0), ir.getChannelData(1), ac.sampleRate, 6.5);
     conv.buffer = ir;
     comp.threshold.value = -14;
     comp.knee.value = 10;
