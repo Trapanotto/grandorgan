@@ -132,29 +132,37 @@ const BWV565 = {
     credit: 'Mutopia Project, „Toccata and Fugue in D Minor“ BWV 565 (Mutopia-2011/09/11-1780), LilyPond-Satz nach der Bach-Gesellschaft-Ausgabe 1867',
     short: 'Mutopia Project (gemeinfrei)',
   },
-  key: 'd-Moll', unit: 1 / 12, meter: 48, bpm: 70, tempoRange: [60, 88],
+  key: 'd-Moll', unit: 1 / 12, meter: 48, bpm: 64, tempoRange: [56, 88],
   sections: [{ title: 'Toccata', bar: 1 }, { title: 'Fuge', bar: 30, at: 24 }, { title: 'Schluss', bar: 127 }],
   tempo: {
     1: 40, //                Adagio (broad, cathedral-style reading)
-    4: 66, //                Prestissimo
-    11: [66, 46], //         cadence into the fermata of bar 12
-    '12:12': 60, //          semiquavers over the repeated a′
-    16: 46, //               figures with demisemiquavers
-    18: 44, '21:24': [44, 34],
-    '22:24': 66, //          Prestissimo (triplets)
-    '27:24': 44, 28: 40, 29: [40, 28], //  closing chords of the Toccata
-    '30:24': 70, //          Fuge
-    126: [70, 48],
-    '127:24': 48, //         Recitativo
+    // the three opening calls: the run starts hesitantly, gathers, and broadens into its last two notes
+    '1:7.5': [19, 25], '1:10.5': [17, 12], '1:12': 13, '1:15': 40,
+    '1:31.5': [22, 17], '1:36': 13, '1:39': 40,
+    '2:0': 36, '2:7.5': [17, 23], '2:10.5': [15, 10.5], '2:12': 11.5, '2:15': 40,
+    '2:24': 30, //           pedal D alone
+    '2:36': 25, //           diminished chord built up over the pedal
+    '3:12': [25, 21], //     resolution
+    '3:24': 56, '3:45': 46,
+    4: [42, 62], '4:18': [54, 42], '4:24': [48, 62], '4:42': [54, 40], 5: 58, // Prestissimo: each wave gathers and settles
+    11: [58, 40], //         cadence into the fermata of bar 12
+    '12:12': 54, //          semiquavers over the repeated a′
+    16: 42, //               figures with demisemiquavers
+    18: 40, '21:24': [40, 30],
+    '22:24': 58, //          Prestissimo (triplets)
+    '27:24': 40, 28: 36, 29: [36, 24], //  closing chords of the Toccata
+    '30:24': 64, //          Fuge
+    126: [64, 42],
+    '127:24': 44, //         Recitativo
     130: 26, //              Adagissimo
-    '133:24': 60, //         Presto
+    '133:24': 54, //         Presto
     '136:36': 32, //         Adagio
-    137: 56, 140: [56, 40], // Vivace
-    141: 24, 142: [24, 20], 143: 22, // Molto adagio
+    137: 50, 140: [50, 34], // Vivace
+    141: 22, 142: [22, 17], 143: 18, // Molto adagio
   },
   holds: {
-    '1:6': 1.9, '1:24': 1.1, '1:30': 1.9, '2:0': 1.1, //   opening: fermata a, fermata rest
-    '2:6': 2.2, '2:24': 1.3, //                            third statement
+    '1:6': 2.3, '1:15': 0.9, '1:24': 1.2, '1:30': 2.1, '1:39': 0.9, '2:0': 1.3, //   opening: fermata a, fermata rest
+    '2:6': 2.6, '2:15': 1.2, '2:24': 1.5, '3:24': 1.4, //                            third statement
     '5:24': 0.9, '7:24': 0.9, //                           rests after the Prestissimo figures
     '12:12': 2.6, //                                       d minor chord
     '30:24': 1.2, //                                       breath before the fugue subject (added)
@@ -163,7 +171,8 @@ const BWV565 = {
   },
   maxGap: 0.04, // legato: only a breath between notes
   ornament: { mordent: 0.105, trill: 0.1 },
-  arpeggios: [{ bar: 2, at: 36, step: 0.16 }],
+  arpeggios: [{ bar: 2, at: 36, step: 0.24 }],
+  expression: { ranges: [[5, 29], [128, 140]], depth: 1, jitter: 0.007, spread: 0.011 },
   scale: ['d', 'e', 'f', 'g', 'a', 'bb', 'c', 'c#', 'b'],
   accidentals: { eb: 'Neapolitaner / c-Moll- und g-Moll-Episoden', f: '', 'f#': 'g-Moll (Dominante D-Dur)', 'g#': 'Leitton zu a (Dominante A-Dur)', ab: 'c-Moll-Episode (Takte 86–99), Triller a♭', b: '' },
   form: [{ from: 1, to: 143 }],
@@ -697,6 +706,53 @@ const BWV565 = {
 };
 
 /** The built-in pieces, in menu order. */
+
+/**
+ * Expressive timing (def.expression): inside the given bar ranges every phrase — a stretch
+ * of music bounded by silence in all voices — gets a tempo arch (hesitant start, gathering,
+ * broadening end) written into def.tempo. Phrases that already contain an explicit tempo
+ * key are left alone. Written note values are untouched.
+ */
+function applyExpression(def) {
+  const ex = def.expression; if (!ex || def._expressed) return def;
+  def._expressed = true;
+  const M = def.meter, abs = (bar, at) => (bar - 1) * M + at;
+  const keys = Object.entries(def.tempo).map(([k, v]) => { const [b, a] = String(k).split(':'); return { p: abs(+b, +(a || 0)), v }; }).sort((x, y) => x.p - y.p);
+  const baseAt = (p) => { let v = def.bpm; for (const k of keys) { if (k.p <= p + 1e-9) v = k.v; else break; } return v; };
+  const notes = writtenNotes(def).map((n) => ({ a: abs(n.bar, n.at), b: abs(n.bar, n.at) + n.dur })).sort((x, y) => x.a - y.a);
+  const phrases = []; let cur = null;
+  for (const n of notes) { if (cur && n.a <= cur.b + 0.5) cur.b = Math.max(cur.b, n.b); else { cur = { a: n.a, b: n.b }; phrases.push(cur); } }
+  const key = (p) => { const bar = Math.floor(p / M) + 1; const at = Math.round((p - (bar - 1) * M) * 1000) / 1000; return at ? `${bar}:${at}` : `${bar}`; };
+  const d = ex.depth ?? 1;
+  for (const ph of phrases) {
+    const len = ph.b - ph.a, bar = Math.floor(ph.a / M) + 1;
+    if (!ex.ranges.some(([f, t]) => bar >= f && bar <= t)) continue;
+    if (len < 10 || len > 4 * M) continue;
+    if (keys.some((k) => k.p > ph.a - 1e-9 && k.p <= ph.b + 1e-9)) continue; // explicitly shaped already
+    const b = baseAt(ph.a); if (Array.isArray(b)) continue;
+    const lo = b * (1 - 0.16 * d), hi = b * (1 + 0.05 * d), end = b * (1 - 0.34 * d);
+    const p1 = Math.round((ph.a + len * 0.38) * 4) / 4, p2 = Math.round((ph.a + len * 0.76) * 4) / 4;
+    def.tempo[key(ph.a)] = [lo, hi]; def.tempo[key(p1)] = [hi, b]; def.tempo[key(p2)] = [b, end]; def.tempo[key(ph.b)] = b;
+  }
+  return def;
+}
+
+/** Tiny human irregularities: chords are not struck as one click, onsets vary by a few ms. Deterministic. */
+function humanize(score, ex) {
+  if (!ex || !(ex.jitter || ex.spread)) return;
+  let seed = 565; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const notes = score.filter((e) => e.midi != null);
+  for (let i = 0; i < notes.length;) {
+    let j = i; while (j < notes.length && notes[j].t - notes[i].t < 1e-4) j++;
+    const grp = notes.slice(i, j).sort((x, y) => x.midi - y.midi);
+    grp.forEach((n, k) => {
+      const shift = Math.min(n.dur * 0.25, (grp.length > 2 ? Math.min(0.045, k * (ex.spread || 0)) : 0) + rnd() * (ex.jitter || 0));
+      n.t += shift; n.dur -= shift;
+    });
+    i = j;
+  }
+}
+
 export const PIECES = [BWV565];
 
 // ---------------------------------------------------------------------------
@@ -781,6 +837,7 @@ function timeMap(def) {
 
 /** def -> { score, duration, sections, timeAt } (score sorted by t). Throws on syntax errors (caught by checkPiece). */
 export function compilePiece(def) {
+  applyExpression(def);
   const ev = [];
   const { plan, T } = timeMap(def);
   const planIdx = new Map(plan.map((p, i) => [p.bar, i])); // first time each bar is played
@@ -897,6 +954,8 @@ export function compilePiece(def) {
   }
   const score = drop.size ? ev.filter((e) => !drop.has(e)) : ev;
   score.sort((a, b) => a.t - b.t || (a.dur === 0 ? -1 : 0) - (b.dur === 0 ? -1 : 0));
+  humanize(score, def.expression);
+  score.sort((a, b) => a.t - b.t || (a.dur === 0 ? -1 : 0) - (b.dur === 0 ? -1 : 0));
   let duration = 0;
   for (const e of score) duration = Math.max(duration, e.t + e.dur);
   const sections = (def.sections || []).map((s) => ({ ...s, time: timeAt(s.bar, s.at || 0) }));
@@ -963,7 +1022,7 @@ export function checkPiece(def) {
   }
   // tempo, holds
   if (!(def.bpm >= def.tempoRange[0] && def.bpm <= def.tempoRange[1])) P(`Tempo ${def.bpm} außerhalb ${def.tempoRange}`);
-  for (const v of Object.values(def.tempo || {})) for (const x of [].concat(v)) if (!(x >= 20 && x <= def.tempoRange[1])) P(`Tempowechsel ${x} unplausibel`);
+  for (const v of Object.values(def.tempo || {})) for (const x of [].concat(v)) if (!(x >= 8 && x <= def.tempoRange[1])) P(`Tempowechsel ${x} unplausibel`);
   for (const [k, s] of Object.entries(def.holds || {})) if (!(s > 0 && s <= 5) || !Number.isFinite(posKey(k)[1])) P(`Halt ${k}: ${s} s unplausibel`);
   // bars: syntax, length, pitch classes, compass
   const played = new Set(def.form.flatMap((s) => Array.from({ length: s.to - s.from + 1 }, (_, i) => s.from + i)));

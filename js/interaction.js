@@ -299,7 +299,10 @@ function buildDefaults() {
 export const DEFAULT_COMBINATIONS = buildDefaults();
 export const TUTTI_REGISTRATION = DEFAULT_COMBINATIONS['general-piston-12'];
 export const DEFAULT_REGISTRATION = snap(
-  [...ids('great', ['open-diapason-2', 'hohl-flute', 'octave']), ...ids('swell', ['open-diapason', 'claribel-flute', 'principal']), ...ids('pedal', ['sub-bass', 'violone', 'flute'])],
+  [...ids('great', ['open-diapason-2', 'hohl-flute', 'octave']), ...ids('swell', ['open-diapason', 'claribel-flute', 'principal']), ...ids('pedal', ['sub-bass', 'violone', 'flute']),
+    // Choir and Solo are playable from the start as well
+    ...ids('choir', ['open-diapason', 'lieblich-gedeckt', 'gemshorn']), ...ids('orchestral', ['harmonic-flute', 'concert-flute']),
+    ...ids('solo', ['doppel-flute', 'harmonic-claribel-flute', 'wald-flute'])],
   ['swell-to-great', 'great-to-pedal']);
 export const DEFAULT_SWELL = 0.7;
 
