@@ -133,24 +133,7 @@ scene.traverse((o) => {
 const inter = initInteraction(ctx);
 ctx.interaction = inter;
 
-// Toggle to hide the wooden case and reveal the interior pipework (sits in front of "Technik").
-{
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.id = 'case-toggle';
-  btn.setAttribute('aria-pressed', 'false');
-  btn.textContent = 'Gehäuse ausblenden';
-  btn.addEventListener('click', () => {
-    const g = ctx.groups.case;
-    if (!g) return;
-    g.visible = !g.visible;
-    btn.setAttribute('aria-pressed', String(!g.visible));
-    btn.textContent = g.visible ? 'Gehäuse ausblenden' : 'Gehäuse einblenden';
-    ctx.requestShadowUpdate(0.2);
-  });
-  const row = document.getElementById('rah-toggles');
-  if (row) row.prepend(btn); else document.getElementById('ui').appendChild(btn);
-}
+// The case toggle ("Gehäuse ausblenden") lives in the "Ansicht" sheet of interaction.js.
 
 // ---------- performance state + optional readout (F9) ----------
 const adaptive = createAdaptiveResolution({ devicePixelRatio: MAX_PIXEL_RATIO });
