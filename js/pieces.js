@@ -152,6 +152,102 @@ const rests = (n) => Array.from({ length: n }, () => 'r:48');
 //     fugue (73:24–84) on the Swell (III). Pedal on the Pedal (no change).
 //   - unisons between voices on one manual are played once (see compiler); registration changes.
 //   - the source spells "Adagio Vivave" (bar 136): read as Adagio – Vivace.
+//   TWO INTERPRETATIONS (compilePiece option `interpretation`, default 'gemessen'):
+//   - 'bisher': the hand-written reading described above (the data inside BWV565).
+//   - 'gemessen': the Toccata (bars 1 – 30:24) timed after a real performance, see MEASURED_565;
+//     Fugue and Coda keep the hand-written shape, carried over to that player's character
+//     (TRANSFER_565: "übertragen, nicht gemessen").
+// ---------------------------------------------------------------------------
+// MEASURED TIMING of the Toccata (bars 1 – 30:24), interpretation 'gemessen'
+//   RECORDING: Raphaële Garreau de Labarre (organ), live, 28 July 2013, Église Saint-Maximin,
+//   Thionville; recorded and published by Wikimedia Commons user "Fredamas", licence CC BY-SA 4.0
+//   (https://creativecommons.org/licenses/by-sa/4.0/):
+//     https://commons.wikimedia.org/wiki/File:Rapha%C3%ABle_Garreau_de_Labarre_-_Bach_Toccata_en_r%C3%A9_mineur_-_28-07-2013.oga
+//   The timing data below is derived from that recording and is shared under the same licence
+//   (CC BY-SA 4.0), credited to the performer and the recordist.
+//   METHOD (analysis 17 Nov 2026): 81 landmarks (`landmarks`: onsets of call notes, runs, chords,
+//   pedal entries and releases into rests) read BY EYE from a log-frequency spectrogram and the
+//   level curve of the recording, accuracy about ±0.1 s (±0.15 s in dense passages). Between
+//   them, chroma/onset DTW alignment plus pitch-informed onset snapping, forced through the
+//   landmarks; where the automatic alignment disagreed with a neighbouring landmark by more than
+//   0.25 s, the stretch is interpolated smoothly instead (no data taken from it). Result: one tempo
+//   key per measured anchor (constant tempo between anchors; neighbouring segments within 2.5 %
+//   merged), segments slower than 12 bpm as tempo 12 + hold. `marks` = mean measured tempo of each
+//   passage, so "Freiheit" 0 % plays every passage metronomically at its measured mean tempo,
+//   100 % as measured, 150 % exaggerated. Articulation, ornaments, arpeggio and registration are
+//   the hand-written ones (note lengths cannot be measured reliably through the church's reverb).
+//   Toccata ≈ 147 s (first note → release of the final chord); the hand-written reading: 122 s.
+const MEASURED_565 = {
+  end: '30:24',
+  marks: [
+    { bar: 1, bpm: 31, label: 'Adagio' },
+    { bar: 3, at: 45, bpm: 64, label: 'Prestissimo' },
+    { bar: 10, at: 24, bpm: 42, label: 'Adagio · Orgelpunkt' },
+    { bar: 12, at: 12, bpm: 59, label: 'Repetitionen über a′' },
+    { bar: 16, bpm: 42, label: 'Figuren mit Pedal' },
+    { bar: 22, at: 24, bpm: 68, label: 'Prestissimo' },
+    { bar: 27, at: 24, bpm: 36, label: 'Schlussakkorde' },
+  ],
+  // tempo keys (crotchets per minute) between the measured anchor points, one line per bar
+  tempo: {
+    1: 15.6, '1:6': 37.5, '1:7.5': 13.6, '1:10.5': 15, '1:12': 50, '1:15': 28.1, '1:24': 15.8, '1:30': 75, '1:31.5': 26.5, '1:33': 18, '1:34.5': 50, '1:36': 33.3, '1:39': 30, // 1
+    2: 12.2, '2:6': 50, '2:7.5': 12, '2:10.5': 12, '2:12': 60, '2:15': 50, '2:24': 240, '2:36': 46.2, // 2
+    '3:12': 22.6, '3:24': 140, '3:45': 75, // 3
+    4: 63.1, '4:6': 55.8, '4:18': 55.9, '4:30': 60.9, // 4
+    5: 81.8, '5:18': 30, '5:21': 150, '5:45': 42.9, // 5
+    6: 57.9, '6:6': 63.1, '6:12': 75.8, '6:18': 38.7, '6:21': 55, '6:24': 66.1, '6:36': 58.9, '6:42': 63.6, // 6
+    '7:6': 86.1, '7:12': 102.9, '7:18': 23.1, '7:21': 120, '7:45': 20, // 7
+    8: 31.1, '8:2': 39.3, '8:4': 58.3, '8:6': 46, '8:12': 41.2, '8:16': 36.6, '8:18': 76.6, '8:24': 61.5, '8:30': 65, '8:36': 96, '8:42': 104.4, // 8
+    9: 77.6, '9:6': 72.5, '9:12': 62.2, '9:18': 57.8, '9:30': 78.9, '9:36': 90.4, '9:42': 81.5, // 9
+    10: 56.1, '10:6': 53.1, '10:12': 35.3, '10:24': 37.5, '10:36': 43.6, // 10
+    '11:12': 31, '11:13.5': 48.7, '11:18': 46.4, '11:24': 50.5, '11:30': 100.2, '11:33': 32.8, '11:36': 45, '11:45': 50, // 11
+    12: 31.6, '12:12': 28.1, '12:21': 98.5, '12:30': 71.2, '12:36': 61.7, '12:42': 65.4, // 12
+    13: 57.8, '13:12': 50.6, '13:18': 71.4, '13:24': 88, '13:30': 57, '13:36': 52.7, '13:45': 39, '13:46.5': 72.8, // 13
+    14: 93.4, '14:6': 60.3, '14:18': 80.9, '14:24': 67.4, '14:30': 55.6, '14:36': 49.8, '14:42': 56.1, // 14
+    15: 75.6, '15:6': 57.9, '15:12': 62.7, '15:18': 50.9, '15:24': 73.8, '15:30': 59.4, '15:36': 44.2, '15:42': 65.6, '15:45': 75, // 15
+    16: 31.5, '16:6': 60.9, '16:18': 54.5, '16:24': 48.7, // 16
+    17: 37.8, // 17
+    18: 43.5, '18:13.5': 50.3, '18:18': 66.3, '18:21': 21.2, '18:22.5': 42.4, '18:30': 51.3, '18:36': 57.2, '18:42': 66.2, // 18
+    19: 14.1, '19:1.5': 43, '19:6': 46.3, '19:12': 70.9, '19:18': 52.1, '19:33': 41.6, '19:36': 14.4, '19:42': 82.4, // 19
+    20: 69.4, '20:6': 76.6, '20:12': 56.3, '20:18': 51.1, '20:42': 30, // 20
+    21: 27.6, '21:21': 45.3, // 21
+    '22:24': 45.6, '22:26': 68.3, // 22
+    23: 73.9, '23:12': 79.8, '23:18': 85.5, '23:24': 94.9, // 23
+    '24:6': 86.4, '24:12': 73.6, '24:18': 63.5, '24:30': 67, '24:36': 78.2, // 24
+    25: 64.7, '25:12': 66.5, '25:18': 79.3, '25:30': 74.9, '25:32': 22.2, '25:34': 76.3, '25:36': 79.8, '25:42': 75.4, // 25
+    26: 25.9, '26:2': 91.1, '26:8': 23.1, '26:10': 89.2, '26:12': 85.8, '26:18': 76.3, '26:24': 70.8, '26:32': 32.9, '26:34': 88.6, '26:42': 84.6, // 26
+    27: 61.8, '27:6': 51.4, '27:12': 46.2, '27:18': 44, '27:24': 60, '27:36': 35.3, // 27
+    28: 55.8, '28:24': 29.5, '28:33': 68.9, '28:36': 49.7, '28:39': 68.9, // 28
+    29: 56.6, '29:3': 49.3, '29:6': 44.5, '29:9': 41.3, '29:12': 38.5, '29:18': 37.3, '29:21': 30, '29:36': 23.7, // 29
+  },
+  holds: { '2:10.5': 0.05, '2:12': 0.17 }, // segments slower than 12 bpm: the rest as a hold
+  // hand-verified landmarks [bar:at, seconds in the recording, onset | release]
+  landmarks: [
+    ['1:0', 0.08], ['1:6', 2, 1], ['1:7.5', 2.2], ['1:10.5', 3.3], ['1:12', 3.8], ['1:15', 4.1, 1], ['1:24', 5.7],
+    ['1:30', 7.6, 1], ['1:31.5', 7.7], ['1:34.5', 8.4], ['1:36', 8.55], ['1:39', 9, 1], ['2:0', 10.5],
+    ['2:6', 12.95, 1], ['2:7.5', 13.1], ['2:10.5', 14.4], ['2:12', 15.2], ['2:15', 15.45, 1], ['2:24', 16.35],
+    ['2:36', 16.6], ['3:12', 19.2], ['3:24', 21.85, 1], ['3:45', 22.6], ['4:0', 22.8], ['4:24', 24.9], ['5:0', 26.9],
+    ['5:18', 28], ['5:21', 28.5, 1], ['5:45', 29.3], ['6:0', 29.65], ['6:24', 31.7], ['7:0', 33.6], ['7:18', 34.7],
+    ['7:21', 35.35, 1], ['7:45', 36.35], ['8:0', 37.1], ['8:12', 38.5], ['8:24', 39.65], ['8:36', 40.6], ['9:0', 41.2],
+    ['9:12', 42], ['9:24', 43], ['9:36', 43.9], ['10:0', 44.6], ['10:12', 45.7], ['10:24', 47.4], ['10:36', 49],
+    ['11:12', 51.75, 1], ['11:24', 53.1], ['11:36', 54.3], ['11:45', 55.3], ['12:0', 55.6], ['12:12', 57.5, 1],
+    ['12:21', 59.1], ['15:45', 72.6], ['16:0', 72.8], ['16:30', 75.9], ['17:0', 77.75], ['17:30', 81.7],
+    ['18:0', 84.1], ['18:13.5', 85.65], ['19:18', 91.25], ['19:36', 93.05], ['20:18', 96.85], ['20:42', 99.2],
+    ['21:0', 100.2], ['21:21', 104], ['22:0', 107], ['22:26', 109.85], ['23:24', 113], ['24:24', 115.8],
+    ['27:0', 124.8], ['27:24', 127.2], ['27:36', 128.2], ['28:0', 129.9], ['28:24', 132.05], ['29:0', 134.75],
+    ['29:21', 137.2], ['29:36', 139.7], ['30:0', 142.2], ['30:24', 147.3, 1],
+  ],
+};
+// Fugue and Coda in 'gemessen': NO human data (the recording ends with the Toccata). The
+// hand-written interpretation is carried over to the measured player's character ("übertragen,
+// nicht gemessen"). Measured Toccata vs. hand-written reading: passagework (Prestissimo, bars
+// 12–22, 22–27) 94.5 s vs 67.7 s = 1.40× broader; free passages (calls, bar 10–12, closing chords)
+// 52.7 s vs 54.5 s = 0.97×; beat-to-beat tempo variation in passagework about 3× (partly
+// measurement noise). Damped transfer: fugue base tempi ÷ 1.40^0.4 (= × 0.874, ♩ 76 → 66), fast
+// coda passages ÷ 1.40^0.7 (= × 0.79), slow coda passages (< 60 bpm) unchanged; deviations of the
+// tempo keys from their marks (rubato, ritardandi) × 1.4 in fast and × 1.2 in slow passages;
+// holds, breaths, entries and agogics unchanged (fermata lengths matched within 3 %).
+const TRANSFER_565 = { fugue: { tempo: 0.874, depth: 1.4 }, fast: { tempo: 0.79, depth: 1.4 }, slow: { tempo: 1, depth: 1.2 }, slowBelow: 60, codaFrom: '127' };
 // ---------------------------------------------------------------------------
 // keyboard voices: Great; echoes on the Choir (bars 6–7, 64–65); the manual episode 73:24–84 on the Swell
 const ECHO = { 1: 1, '5:45': 0, '7:45': 1, 64: 0, 66: 1, '73:24': 2, 85: 1 };
@@ -165,6 +261,18 @@ const BWV565 = {
     licence: 'gemeinfrei (Public Domain, CC „No rights reserved“)',
     credit: 'Mutopia Project, „Toccata and Fugue in D Minor“ BWV 565 (Mutopia-2011/09/11-1780), LilyPond-Satz nach der Bach-Gesellschaft-Ausgabe 1867',
     short: 'Mutopia Project (gemeinfrei)',
+  },
+  // timing source of the interpretation 'gemessen' (Toccata); see MEASURED_565
+  performanceSource: {
+    performer: 'Raphaële Garreau de Labarre',
+    instrument: 'Orgel der Église Saint-Maximin, Thionville (Konzertmitschnitt vom 28. 7. 2013)',
+    recordist: 'Fredamas (Wikimedia Commons)',
+    url: 'https://commons.wikimedia.org/wiki/File:Rapha%C3%ABle_Garreau_de_Labarre_-_Bach_Toccata_en_r%C3%A9_mineur_-_28-07-2013.oga',
+    licence: 'CC BY-SA 4.0',
+    licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    scope: 'Toccata (Takte 1–30); Fuge und Schluss übertragen, nicht gemessen',
+    analysed: '2026-11-17',
+    credit: 'Zeitgestaltung der Toccata gemessen an der Aufnahme von Raphaële Garreau de Labarre (Saint-Maximin, Thionville, 2013; Aufnahme: Fredamas, Wikimedia Commons, Lizenz CC BY-SA 4.0); die abgeleiteten Zeitdaten stehen unter derselben Lizenz. Fuge und Schluss: bisherige Gestaltung, an diese Spielweise angepasst (übertragen, nicht gemessen).',
   },
   key: 'd-Moll', unit: 1 / 12, meter: 48, bpm: 76, tempoRange: [56, 88], tempoMax: 200,
   sections: [{ title: 'Toccata', bar: 1 }, { title: 'Fuge', bar: 30, at: 24 }, { title: 'Schluss', bar: 127 }],
@@ -953,6 +1061,47 @@ const BWV565 = {
 };
 
 /** The built-in pieces, in menu order. */
+/**
+ * The interpretation 'gemessen' of BWV 565 as an override of the hand-written fields: measured
+ * Toccata (MEASURED_565) up to `end`, from there the hand-written data carried over (TRANSFER_565).
+ */
+function measuredInterpretation(def, meas, tr) {
+  // (the compiler's posKey / cmpPos are defined further down, after this runs at load time)
+  const posKey = (k) => { const s = String(k).split(':'); return [+s[0], s.length > 1 ? +s[1] : 0]; };
+  const cmpPos = (a, b) => a[0] - b[0] || a[1] - b[1];
+  const endPos = posKey(meas.end);
+  const after = (k) => cmpPos(posKey(k), endPos) >= 0;
+  const codaPos = posKey(tr.codaFrom);
+  const oldMarks = (def.marks || []).map((m) => ({ ...m, pos: [m.bar, m.at || 0] })).sort((a, b) => cmpPos(a.pos, b.pos));
+  const markOf = (pos) => { let cur = null; for (const m of oldMarks) if (cmpPos(m.pos, pos) <= 0) cur = m; return cur; };
+  const factorOf = (m) => (m.bpm < tr.slowBelow ? tr.slow : cmpPos(m.pos, codaPos) >= 0 ? tr.fast : tr.fugue);
+  const r1 = (x) => Math.round(x * 10) / 10;
+  const marks = [...meas.marks.map((m) => ({ ...m }))];
+  for (const m of oldMarks) if (cmpPos(m.pos, endPos) >= 0) { const { pos, ...rest } = m; marks.push({ ...rest, bpm: r1(m.bpm * factorOf(m).tempo) }); }
+  const tempo = { ...meas.tempo };
+  for (const [k, v] of Object.entries(def.tempo || {})) {
+    if (!after(k)) continue;
+    const m = markOf(posKey(k)); const f = factorOf(m);
+    const map = (x) => r1(Math.max(8, m.bpm * f.tempo + (x - m.bpm) * f.tempo * f.depth));
+    tempo[k] = Array.isArray(v) ? v.map(map) : map(v);
+  }
+  const pick = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => after(k)));
+  return {
+    marks, tempo, tempoMax: 400,
+    // the measured final chord of the Toccata already contains its fermata: no hand-written hold at its end
+    holds: { ...meas.holds, ...Object.fromEntries(Object.entries(pick(def.holds)).filter(([k]) => cmpPos(posKey(k), endPos) !== 0)) },
+    breaths: pick(def.breaths),
+    entries: (def.entries || []).filter((e) => after(e.at)),
+    agogic: (def.agogic || []).filter((g) => after(g.from)),
+    landmarks: meas.landmarks,
+  };
+}
+BWV565.defaultInterpretation = 'gemessen';
+BWV565.interpretations = {
+  gemessen: { label: 'Gemessen (nach Aufnahme)', ...measuredInterpretation(BWV565, MEASURED_565, TRANSFER_565) },
+  bisher: { label: 'Bisherige' },
+};
+
 export const PIECES = [BWV565];
 
 // ---------------------------------------------------------------------------
@@ -961,15 +1110,29 @@ export const PIECES = [BWV565];
 /** Performance options of compilePiece (the player's sliders). */
 export const DEFAULT_OPTIONS = Object.freeze({ tempo: 1, freedom: 1, articulation: 1 });
 export const OPTION_RANGE = Object.freeze({ tempo: [0.5, 1.3], freedom: [0, 1.5], articulation: [0, 2] });
+/** default of the `interpretation` option (pieces without that interpretation use their own default) */
+export const DEFAULT_INTERPRETATION = 'gemessen';
 const clampTo = (x, [lo, hi], d) => (Number.isFinite(+x) && x !== null && x !== '' ? Math.min(hi, Math.max(lo, +x)) : d);
-/** { tempo?, freedom?, articulation? } -> complete, clamped options */
+/** { tempo?, freedom?, articulation?, interpretation? } -> complete, clamped options */
 export function normalizeOptions(o = {}) {
   o = o || {};
   return {
     tempo: clampTo(o.tempo, OPTION_RANGE.tempo, 1),
     freedom: clampTo(o.freedom, OPTION_RANGE.freedom, 1),
     articulation: clampTo(o.articulation, OPTION_RANGE.articulation, 1),
+    interpretation: typeof o.interpretation === 'string' && /^[a-z]{1,32}$/.test(o.interpretation) ? o.interpretation : DEFAULT_INTERPRETATION,
   };
+}
+/** [{ id, label }] of a piece's interpretations (empty if it has only one) */
+export const interpretationsOf = (def) => Object.entries(def.interpretations || {}).map(([id, v]) => ({ id, label: v.label || id }));
+/** the piece definition with the chosen interpretation's fields applied (unknown id: the piece's default) */
+export function resolveInterpretation(def, id) {
+  if (!def.interpretations) return def;
+  const key = def.interpretations[id] ? id : def.defaultInterpretation in def.interpretations ? def.defaultInterpretation : Object.keys(def.interpretations)[0];
+  const { label, ...over } = def.interpretations[key];
+  const out = { ...def, ...over, interpretation: key };
+  delete out.interpretations;
+  return out;
 }
 
 /** 'bar' | 'bar:at' -> [bar, at] */
@@ -1145,8 +1308,10 @@ function timeMap(def, perf) {
  * opts (optional): { tempo: 0.5…1.3, freedom: 0…1.5, articulation: 0…2 }, see normalizeOptions.
  * The piece definition is never modified. Throws on syntax errors (caught by checkPiece).
  */
-export function compilePiece(def, options) {
+export function compilePiece(piece, options) {
   const opts = normalizeOptions(options);
+  const def = resolveInterpretation(piece, opts.interpretation);
+  if (def.interpretation) opts.interpretation = def.interpretation;
   const perf = performancePlan(def, opts);
   const ev = [];
   const { plan, T, Tend, posAt, end } = timeMap(def, perf);
@@ -1350,7 +1515,14 @@ const PISTON_IDS = new Set(ACCESSORIES.filter((a) => a.kind !== 'tremulant' && a
 const isRegId = (id) => STOP_IDS.has(id) || COUPLER_IDS.has(id) || TREM_IDS.has(id);
 
 /** Returns { ok, problems: [string], stats } for a piece definition. */
-export function checkPiece(def) {
+export function checkPiece(piece) {
+  if (piece.interpretations) { // every interpretation is checked; stats are those of the default one
+    const runs = Object.keys(piece.interpretations).map((id) => ({ id, r: checkPiece(resolveInterpretation(piece, id)) }));
+    const problems = runs.flatMap(({ id, r }) => r.problems.map((p) => `[${id}] ${p}`));
+    const dflt = runs.find((x) => x.id === resolveInterpretation(piece).interpretation) || runs[0];
+    return { ok: problems.length === 0, problems, stats: dflt.r.stats };
+  }
+  const def = piece;
   const problems = [];
   const P = (m) => problems.push(`${def.id}: ${m}`);
   const allowed = new Set([...def.scale, ...Object.keys(def.accidentals || {})].map(pcOf));

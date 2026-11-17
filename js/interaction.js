@@ -23,7 +23,7 @@
 import { createOrganAudio, voiceKey } from './audio.js';
 import { META, STOPS, COUPLERS, ACCESSORIES, stopById, stopsOfDivision } from './stoplist.js';
 import { parseMidiFile, midiToScore, formatTime, MIDI_MAX_SECONDS, MIDI_MAX_POLYPHONY, MIDI_MAX_BYTES } from './demos.js';
-import { PIECES, compilePiece, pieceRegistration, normalizeOptions, DEFAULT_OPTIONS } from './pieces.js';
+import { PIECES, compilePiece, pieceRegistration, normalizeOptions, DEFAULT_OPTIONS, interpretationsOf } from './pieces.js';
 export { parseMidiFile, midiToScore, splitPedal, foldIntoCompass, capPolyphony, removeOverlaps, formatTime, MIDI_MAX_SECONDS, MIDI_MAX_POLYPHONY } from './demos.js';
 
 export const MANUAL_CHOIR = 0;
@@ -1016,11 +1016,13 @@ export function scoreToTimeline(score) {
 // The complete Toccata and Fugue BWV 565 (note data, source and compiler in pieces.js).
 // Their registration also sets swell pedals; score events { reg: { on, off, swell } }
 // change the registration mid-piece. Everything is restored afterwards.
-// compile(opts) takes the performance options of compilePiece ({ tempo, freedom, articulation });
+// compile(opts) takes the performance options of compilePiece ({ tempo, freedom, articulation, interpretation });
+// interpretations: [{ id, label }] (Spielweise: 'gemessen' | 'bisher'); performanceSource: timing credit;
 // sections: [{ title, bar, at }] (marked as ticks on the seekable progress bar).
 export const DEMO_PIECES = [
   ...PIECES.map((def) => ({
     id: def.id, title: def.title, subtitle: def.subtitle, composer: def.composer, dates: def.dates, source: def.source || null,
+    performanceSource: def.performanceSource || null, interpretations: interpretationsOf(def),
     build: (opts) => compilePiece(def, opts).score, compile: (opts) => compilePiece(def, opts), registration: pieceRegistration(def),
     sections: (def.sections || []).map((s) => ({ title: s.title, bar: s.bar, at: s.at || 0 })),
   })),
@@ -1294,13 +1296,13 @@ export function noteName(midi) {
 // ---------------------------------------------------------------------------
 // UI
 // ---------------------------------------------------------------------------
-// Layout (see the report in the commit): ONE app bar (top on desktop, bottom tab bar on
-// phones <= 640 px) with five actions — Spielen (play mode), Hören, Register, Ansicht,
-// Technik — and a "?" (Hilfe). Hören / Register / Ansicht / Technik / Hilfe open ONE sheet
-// at a time (side sheet right; bottom sheet on portrait phones). Spielen toggles the play
-// mode: camera at the console + a compact play bar and the on-screen keyboard in the dock.
-// The dock (bottom) stacks: key legend, player strip (while a piece plays), play bar,
-// on-screen keyboard — one column, so nothing overlaps.
+// Layout: ONE app bar (top on desktop, bottom tab bar on phones <= 640 px) with three
+// actions — Register, Ansicht, Technik — and a "?" (Hilfe); each opens ONE sheet at a time
+// (side sheet right; bottom sheet on portrait phones). Playing and listening are not modes:
+// the persistent "Spielleiste" in the bottom dock holds both (▶ / ⏸, stop, seekable bar,
+// manual, on-screen keyboard, "Zum Spieltisch" camera shortcut, "Mehr" panel). The dock
+// stacks: key legend (first run), "Mehr" panel, Spielleiste, on-screen keyboard — one
+// column, so nothing overlaps. The Spielleiste can be minimised to a pill.
 const CSS = `
 #ui > .rah-root {
   --gold: #d9a441; --gold-hi: #f3d48c; --ink: #f0e6d2; --muted: rgba(240, 230, 210, 0.76); --faint: rgba(240, 230, 210, 0.6);
@@ -1379,34 +1381,59 @@ const CSS = `
 .rah-stack { display: flex; flex-direction: column; gap: 8px; }
 .rah-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
-/* ---- dock: legend, player strip, play bar, on-screen keyboard (one column) */
-.rah-dock { position: absolute; z-index: 5; left: max(16px, var(--safe-l)); right: max(16px, var(--safe-r)); bottom: calc(16px + var(--safe-b)); max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+/* ---- dock: legend, "Mehr" panel, Spielleiste, on-screen keyboard (one column) */
+.rah-dock { position: absolute; z-index: 5; left: max(16px, var(--safe-l)); right: max(16px, var(--safe-r)); bottom: calc(16px + var(--safe-b)); max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .rah-dock > * { pointer-events: auto; border-radius: var(--r); }
 .rah-root[data-sheet] .rah-dock { right: calc(var(--sheet-w) + 24px + var(--safe-r)); }
 
-/* legend for the computer keyboard (first play mode on devices with a hardware keyboard) */
+/* legend for the computer keyboard (first run on devices with a hardware keyboard) */
 .rah-legend { display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 16px; font-size: 12px; color: var(--muted); }
 .rah-legend p { margin: 0; flex: 1 1 auto; }
 .rah-root kbd { display: inline-block; min-width: 20px; padding: 0 4px; margin: 0 1px; border-radius: 4px; border: 1px solid var(--line); background: #120b08; font: 12px/18px ui-monospace, Menlo, Consolas, monospace; text-align: center; color: var(--ink); }
 
-/* player strip */
-.rah-player { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "pp st ti tm" "sk sk sk sk" "ip ip ip ip"; align-items: center; gap: 0 8px; padding: 8px 16px 8px 8px; }
-.rah-pl-pp { grid-area: pp; } .rah-pl-stop { grid-area: st; }
-.rah-pl-title { grid-area: ti; min-width: 0; }
-.rah-pl-title b { display: block; font-weight: 400; color: var(--gold-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rah-pl-title small { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rah-pl-time { grid-area: tm; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
-.rah-pl-interp { grid-area: ip; }
-.rah-disclose { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; background: none; border: 0; font-size: 12px; color: var(--muted); }
-.rah-disclose::after { content: '▾'; transition: transform 0.15s; }
-.rah-disclose[aria-expanded="true"]::after { transform: rotate(180deg); }
-.rah-disclose:hover { color: var(--gold-hi); }
-.rah-interp { padding: 0 8px 8px; }
-.rah-interp .rah-slider small { font-size: 12px; color: var(--faint); }
-.rah-player.rah-thin { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "pp sk tm"; padding: 0 12px 0 4px; }
-.rah-player.rah-thin .rah-pl-stop, .rah-player.rah-thin .rah-pl-title, .rah-player.rah-thin .rah-pl-interp, .rah-player.rah-thin .rah-seek-lbl { display: none; }
-.rah-player.rah-thin .rah-seek { height: 40px; }
-.rah-player.rah-thin .rah-seek-track { top: 18px; }
+/* Spielleiste: one grid; its areas are rearranged by width (container queries) and for low screens */
+.rah-sl { container: rah-sl / inline-size; padding: 6px 8px; }
+.rah-sl-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto auto auto; grid-template-areas: "pp ti st man kb con more min" "sk sk sk sk sk sk sk sk"; align-items: center; column-gap: 8px; }
+.rah-sl .rah-btn { padding: 8px 12px; }
+.rah-sl .rah-btn.rah-icon { padding: 8px; }
+.rah-sl-pp { grid-area: pp; position: relative; width: var(--tap); height: var(--tap); padding: 0 !important; border-radius: 50%; background: var(--gold); border-color: var(--gold); color: var(--dark-ink); }
+.rah-sl-pp:hover { background: var(--gold-hi); border-color: var(--gold-hi); color: var(--dark-ink); }
+.rah-sl-pp.rah-on::after, .rah-sl-pill.rah-on .rah-pill-ico::after { content: ''; position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%; background: #f3e3bd; box-shadow: 0 0 0 2px #120b08; }
+.rah-sl-pp.rah-pulse { animation: rah-pulse 1.5s ease-out 3; }
+@keyframes rah-pulse { 0% { box-shadow: 0 0 0 0 rgba(243, 212, 140, 0.95); } 100% { box-shadow: 0 0 0 18px rgba(243, 212, 140, 0); } }
+.rah-sl-title { grid-area: ti; min-width: 0; line-height: 18px; }
+.rah-sl-title b { display: block; font-weight: 400; color: var(--gold-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rah-sl-title small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rah-sl-stop { grid-area: st; }
+.rah-sl-man { grid-area: man; }
+.rah-sl-kb { grid-area: kb; } .rah-sl-con { grid-area: con; } .rah-sl-more { grid-area: more; } .rah-sl-min { grid-area: min; }
+.rah-sl-more[aria-expanded="true"] { background: var(--gold); border-color: var(--gold); color: var(--dark-ink); }
+.rah-sl .rah-sl-min { min-width: 32px; padding: 8px 4px; background: none; border-color: transparent; color: var(--muted); }
+.rah-sl-seekrow { grid-area: sk; display: flex; align-items: center; gap: 12px; padding: 0 4px; }
+.rah-sl-seekrow .rah-seek { flex: 1 1 auto; min-width: 0; }
+.rah-sl-time { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.rah-sl .rah-seg { flex: none; }
+.rah-sl .rah-seg button { min-height: var(--tap); padding: 4px 10px; }
+.rah-sl .rah-seg kbd { display: none; }
+.rah-seg .rah-short { display: none; }
+/* minimised: a small pill restores bar + keyboard */
+.rah-sl-pill { position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); bottom: calc(16px + var(--safe-b)); display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 16px 4px 4px; border-radius: 999px; font-size: 14px; color: var(--ink); }
+.rah-sl-pill:hover { color: var(--gold-hi); border-color: var(--line-hi); }
+.rah-pill-ico { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--gold); color: var(--dark-ink); }
+.rah-pill-ico .rah-ico { width: 16px; height: 16px; }
+.rah-root[data-sheet] .rah-sl-pill { left: calc((100vw - var(--sheet-w) - 16px) / 2); }
+
+/* "Mehr" panel (expands the Spielleiste upward) */
+.rah-more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; padding: 12px 16px; max-height: min(52vh, 440px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.rah-more-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rah-more .rah-sec-h { margin: 0; }
+.rah-more .rah-quick { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.rah-more .rah-quick .rah-btn { min-height: var(--tap); padding: 4px; font-size: 13px; }
+.rah-more .rah-row { flex-wrap: nowrap; }
+.rah-pieces { display: flex; flex-wrap: wrap; gap: 8px; }
+.rah-pieces .rah-btn { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.rah-more .rah-interp { padding: 0; }
+@media (max-width: 760px) { .rah-more { grid-template-columns: minmax(0, 1fr); } }
 
 /* seekable progress bar (role=slider) */
 .rah-seek { grid-area: sk; position: relative; height: 48px; cursor: pointer; touch-action: none; border-radius: 4px; }
@@ -1419,28 +1446,33 @@ const CSS = `
 .rah-seek-lbl.rah-l { transform: none; } .rah-seek-lbl.rah-r { transform: translateX(-100%); }
 .rah-seek-tip { position: absolute; bottom: 40px; transform: translateX(-50%); padding: 4px 8px; border-radius: 6px; background: #0b0705; border: 1px solid var(--line-hi); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
 .rah-seek:focus-visible { outline-offset: 0; }
+.rah-disclose { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 0; background: none; border: 0; font-size: 14px; color: var(--muted); }
+.rah-disclose::after { content: '▾'; transition: transform 0.15s; }
+.rah-disclose[aria-expanded="true"]::after { transform: rotate(180deg); }
+.rah-disclose:hover { color: var(--gold-hi); }
+.rah-interp .rah-slider small { font-size: 12px; color: var(--faint); }
+.rah-interp .rah-seg button { white-space: normal; line-height: 1.2; }
 
-/* play bar */
-.rah-playbar { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
-.rah-pb-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.rah-seg { display: flex; flex: 1 1 auto; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.rah-seg button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 4px 8px; white-space: nowrap; background: var(--bg-2); border: 0; border-left: 1px solid var(--line); font-size: 14px; color: var(--ink); }
-.rah-seg button:first-child { border-left: 0; }
-.rah-seg button[aria-pressed="true"] { background: var(--gold); color: var(--dark-ink); }
-.rah-seg kbd { margin-right: 4px; opacity: 0.8; }
-.rah-seg button[aria-pressed="true"] kbd { background: transparent; color: var(--dark-ink); border-color: rgba(26, 15, 8, 0.4); }
-.rah-oct { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; }
-.rah-oct b { min-width: 32px; text-align: center; font-weight: 400; color: var(--gold-hi); }
-.rah-pb-swell { display: inline-flex; align-items: center; gap: 8px; min-width: 200px; flex: 1 1 200px; font-size: 12px; color: var(--muted); }
-.rah-pb-swell input { flex: 1 1 auto; }
-.rah-pb-swell output { width: 48px; flex: none; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
-.rah-sheet .rah-seg kbd { display: none; }
-.rah-midi small { font-size: 12px; color: var(--muted); }
-.rah-pb-sep { width: 1px; align-self: stretch; background: var(--line); }
+/* narrower bars: icon-only buttons; phones: two lines, compact seek bar */
+@container rah-sl (max-width: 979px) {
+  .rah-sl .rah-lbl { display: none; }
+  .rah-sl .rah-sl-kb, .rah-sl .rah-sl-con, .rah-sl .rah-sl-more { min-width: var(--tap); padding: 8px; }
+}
+@container rah-sl (max-width: 599px) {
+  .rah-sl-grid { grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "pp ti st more min" "man man man kb con" "sk sk sk sk sk"; column-gap: 6px; }
+  .rah-sl-man, .rah-sl-kb, .rah-sl-con { margin-top: 4px; }
+  .rah-sl .rah-seg button { padding: 4px 2px; font-size: 13px; }
+  .rah-sl .rah-seek { height: 32px; }
+  .rah-sl .rah-seek-track { top: 13px; } .rah-sl .rah-seek-thumb { top: 8px; } .rah-sl .rah-seek-tick { top: 9px; }
+  .rah-sl .rah-seek-lbl { display: none; }
+  .rah-sl .rah-seek-tip { bottom: 30px; }
+  .rah-root[data-osk] .rah-sl .rah-seek { height: 24px; }
+  .rah-root[data-osk] .rah-sl .rah-seek-track { top: 9px; } .rah-root[data-osk] .rah-sl .rah-seek-thumb { top: 4px; } .rah-root[data-osk] .rah-sl .rah-seek-tick { top: 5px; }
+}
 
 /* on-screen keyboard */
-.rah-osk { padding: 8px; }
-.rah-osk-map { position: relative; height: 20px; margin-bottom: 8px; border-radius: 4px; touch-action: none; cursor: grab; background: repeating-linear-gradient(90deg, rgba(240, 230, 210, 0.5) 0 2px, rgba(240, 230, 210, 0.18) 2px 4px); }
+.rah-osk { padding: 6px; }
+.rah-osk-map { position: relative; height: 16px; margin-bottom: 6px; border-radius: 4px; touch-action: none; cursor: grab; background: repeating-linear-gradient(90deg, rgba(240, 230, 210, 0.5) 0 2px, rgba(240, 230, 210, 0.18) 2px 4px); }
 .rah-osk-win { position: absolute; top: -2px; bottom: -2px; border: 2px solid var(--gold-hi); border-radius: 4px; background: rgba(217, 164, 65, 0.25); pointer-events: none; }
 .rah-osk-keys { position: relative; height: 128px; overflow: hidden; touch-action: none; border-radius: 0 0 8px 8px; }
 .rah-osk-inner { position: relative; height: 100%; }
@@ -1455,13 +1487,23 @@ const CSS = `
 .rah-osk.rah-pedal .rah-osk-w { background: linear-gradient(#e8cf9e, #c9a56a); border-radius: 0 0 4px 4px; }
 .rah-osk.rah-pedal .rah-osk-b { height: 50%; }
 .rah-osk.rah-pedal .rah-osk-w.rah-down { background: linear-gradient(#f3d48c, #d9a441); }
+.rah-seg { display: flex; flex: 1 1 auto; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.rah-seg button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 4px 8px; white-space: nowrap; background: var(--bg-2); border: 0; border-left: 1px solid var(--line); font-size: 14px; color: var(--ink); }
+.rah-seg button:first-child { border-left: 0; }
+.rah-seg button[aria-pressed="true"] { background: var(--gold); color: var(--dark-ink); }
+.rah-seg kbd { margin-right: 4px; opacity: 0.8; }
+.rah-seg button[aria-pressed="true"] kbd { background: transparent; color: var(--dark-ink); border-color: rgba(26, 15, 8, 0.4); }
+.rah-sheet .rah-seg kbd { display: none; }
+.rah-oct { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; }
+.rah-oct b { min-width: 32px; text-align: center; font-weight: 400; color: var(--gold-hi); }
+.rah-pb-swell { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 160px; font-size: 12px; color: var(--muted); }
+.rah-pb-swell input { flex: 1 1 auto; }
+.rah-pb-swell output { width: 40px; flex: none; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.rah-midi small { font-size: 12px; color: var(--muted); }
 
 /* start card */
 .rah-start { position: absolute; z-index: 10; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(360px, calc(100vw - 32px)); padding: 24px; border-radius: 16px; text-align: center; }
 .rah-start p { margin: 8px 0 16px; color: var(--muted); }
-.rah-start .rah-row { justify-content: center; }
-.rah-start .rah-btn { flex: 1 1 0; min-height: 48px; font-size: 16px; }
-
 /* toast (status) */
 .rah-toast { position: absolute; z-index: 9; left: 50%; top: calc(var(--bar-h) + 16px); transform: translateX(-50%); max-width: min(480px, calc(100vw - 32px)); padding: 8px 16px; border-radius: 999px; font-size: 14px; text-align: center; color: var(--gold-hi); transition: opacity 0.3s; }
 .rah-toast.rah-gone { opacity: 0; visibility: hidden; }
@@ -1477,10 +1519,6 @@ const CSS = `
 .rah-drop-box { display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 24px; border-radius: 12px; background: var(--bg); border: 1px solid var(--gold); text-align: center; }
 .rah-drop-box b { font-weight: 400; font-size: 20px; color: var(--gold-hi); }
 .rah-drop-box span { color: var(--muted); }
-
-/* ---- Hören */
-.rah-piece { padding: 16px; border-radius: var(--r); background: var(--bg-2); border: 1px solid var(--line); }
-.rah-piece small { display: block; margin: 4px 0 16px; color: var(--muted); }
 
 /* ---- Register */
 .rah-search { position: relative; }
@@ -1571,12 +1609,12 @@ const CSS = `
 .rah-tk-label.rah-cur .rah-tk-lt { display: block; }
 @media (hover: hover) { .rah-tk-label:hover .rah-tk-lt { display: block; } }
 
-/* ---- phones (<= 640 px): bottom tab bar, bottom sheets */
+/* ---- phones (<= 640 px): bottom tab bar, bottom sheets; the Spielleiste sits right above the tab bar */
 @media (max-width: 640px) {
   #ui > .rah-root { --bar-h: calc(64px + var(--safe-b)); --kw: max(34px, calc((100vw - 16px) / 14)); }
   .rah-appbar { top: auto; bottom: 0; padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); border-width: 1px 0 0; }
   .rah-brand { display: none; }
-  .rah-nav { flex: 1 1 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) 48px; gap: 0; height: 64px; }
+  .rah-nav { flex: 1 1 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 56px; gap: 0; height: 64px; }
   .rah-act { flex-direction: column; justify-content: center; gap: 2px; height: 64px; min-height: 0; padding: 4px 2px; border-radius: 0; font-size: 12px; line-height: 16px; }
   .rah-act[aria-expanded="true"], .rah-act[aria-pressed="true"] { background: rgba(217, 164, 65, 0.18); color: var(--gold-hi); box-shadow: inset 0 3px 0 var(--gold); }
   .rah-act.rah-q { width: 40px; height: 40px; min-width: 0; margin: auto; padding: 0; border-radius: 50%; box-shadow: none; }
@@ -1586,14 +1624,12 @@ const CSS = `
   .rah-root[data-sheet] .rah-toast { left: 50%; }
   .rah-dock { left: 0; right: 0; bottom: var(--bar-h); max-width: none; gap: 0; }
   .rah-dock > * { border-radius: 0; border-width: 1px 0 0; }
+  .rah-sl { padding: 6px max(8px, var(--safe-r)) 6px max(8px, var(--safe-l)); }
+  .rah-sl-pill { left: auto; right: max(8px, var(--safe-r)); transform: none; bottom: calc(var(--bar-h) + 8px); }
+  .rah-root[data-sheet] .rah-sl-pill { left: auto; }
+  .rah-more { max-height: min(45vh, 360px); max-height: min(45dvh, 360px); padding: 12px; }
   .rah-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rah-quick { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .rah-player { padding: 4px 12px 4px 4px; }
-  .rah-playbar { padding: 8px; }
-  .rah-pb-row.rah-pb-more { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x; }
-  .rah-pb-row.rah-pb-more::-webkit-scrollbar { display: none; }
-  .rah-pb-row.rah-pb-more > * { flex: none; }
-  .rah-pb-swell { min-width: 180px; flex: none; }
   .rah-legend { display: none; }
 }
 @media (max-width: 640px) and (orientation: portrait) {
@@ -1601,8 +1637,8 @@ const CSS = `
   .rah-sheet-head { position: relative; padding-top: 16px; }
   .rah-handle { display: block; position: absolute; left: 50%; top: 6px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: rgba(240, 230, 210, 0.35); }
   .rah-root[data-sheet] .rah-dock { right: 0; }
-  /* an open sheet takes the place of play bar and keyboard (the player strip stays) */
-  .rah-root[data-sheet] .rah-dock > .rah-playbar, .rah-root[data-sheet] .rah-dock > .rah-osk { display: none; }
+  /* an open sheet: the Spielleiste collapses to its primary row (no panel, no keyboard) */
+  .rah-root[data-sheet] .rah-dock > .rah-more, .rah-root[data-sheet] .rah-dock > .rah-osk, .rah-root[data-sheet] .rah-dock > .rah-legend { display: none; }
 }
 @media (max-width: 640px) and (orientation: landscape) {
   .rah-sheet { top: max(8px, var(--safe-t)); bottom: calc(var(--bar-h) + 8px); width: min(340px, 60vw); }
@@ -1610,20 +1646,30 @@ const CSS = `
   #ui > .rah-root { --sheet-w: min(340px, 60vw); }
 }
 @media (max-height: 500px) {
-  /* landscape phones: one scrolling play-bar row, low keys, thin player strip in play mode (JS) */
+  /* landscape phones: the Spielleiste is ONE row (seek bar inline, short manual names), low keys */
+  .rah-sl { padding: 4px 8px; }
+  .rah-sl-grid { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 2fr) auto auto auto auto auto; grid-template-areas: "pp ti st sk man kb con more min"; column-gap: 6px; }
+  .rah-sl:not(.rah-loaded) .rah-sl-grid { grid-template-columns: auto minmax(0, 1fr) auto 0 auto auto auto auto auto; }
+  .rah-sl.rah-loaded .rah-sl-grid { grid-template-columns: auto 0 auto minmax(0, 1fr) auto auto auto auto auto; }
+  .rah-sl.rah-loaded .rah-sl-title { display: none; }
+  .rah-sl-man, .rah-sl-kb, .rah-sl-con { margin-top: 0; }
+  .rah-sl .rah-lbl { display: none; }
+  .rah-sl .rah-sl-kb, .rah-sl .rah-sl-con, .rah-sl .rah-sl-more { min-width: var(--tap); padding: 8px; }
+  .rah-sl .rah-seg button { flex: none; padding: 4px 10px; }
+  .rah-sl .rah-seg .rah-full { display: none; }
+  .rah-sl .rah-seg .rah-short { display: inline; }
+  .rah-sl-seekrow { gap: 8px; padding: 0; }
+  .rah-sl .rah-seek, .rah-root[data-osk] .rah-sl .rah-seek { height: 32px; }
+  .rah-sl .rah-seek-track, .rah-root[data-osk] .rah-sl .rah-seek-track { top: 13px; }
+  .rah-sl .rah-seek-thumb, .rah-root[data-osk] .rah-sl .rah-seek-thumb { top: 8px; }
+  .rah-sl .rah-seek-tick, .rah-root[data-osk] .rah-sl .rah-seek-tick { top: 9px; }
+  .rah-sl .rah-seek-lbl { display: none; }
+  .rah-sl .rah-seek-tip { bottom: 30px; }
+  .rah-more { max-height: calc(100vh - 160px); max-height: calc(100dvh - 160px); }
   .rah-osk-keys { height: 76px; }
   .rah-osk.rah-pedal .rah-osk-keys { height: 64px; }
   .rah-osk-map { height: 12px; margin-bottom: 4px; }
   .rah-osk { padding: 4px 8px; }
-  .rah-playbar { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x; padding: 4px 8px; gap: 8px; }
-  .rah-playbar::-webkit-scrollbar { display: none; }
-  .rah-playbar .rah-pb-row { flex: none; flex-wrap: nowrap; overflow: visible; }
-  .rah-playbar .rah-pb-row > * { flex: none; }
-  .rah-seg { flex: none; }
-  .rah-seg button { min-height: 40px; padding: 4px 12px; }
-  .rah-seg kbd { display: none; }
-  .rah-player { padding-top: 0; padding-bottom: 0; }
-  .rah-player:not(.rah-thin) .rah-pl-title small { display: none; }
   .rah-dock { bottom: calc(8px + var(--safe-b)); gap: 4px; }
   .rah-legend { display: none; }
 }
@@ -1655,7 +1701,9 @@ const clearNode = (node) => { if (typeof node.replaceChildren === 'function') no
 const ICONS = {
   play: '<path d="M7 5l12 7-12 7z" class="rah-f"/>',
   keys: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v9M12 5v14M16 5v9M8 14v5M16 14v5"/>',
-  listen: '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+  console: '<path d="M3 13h18l-2-6H5z"/><path d="M5 13v7M19 13v7M8 10h8"/>',
+  more: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
   stops: '<circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="7" r="2.5"/><circle cx="7" cy="17" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
   view: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   tech: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
@@ -1675,14 +1723,13 @@ const K = (s) => s.split(' ').map((k) => `<kbd>${k}</kbd>`).join('');
 
 /** Help: task-oriented first, details as collapsible sections. `.rah-kbd-only` is hidden on touch-only devices. */
 const HELP_HTML_TASKS = `
-<h3>So spielst du</h3>
-<p>Tippe unten bzw. oben auf <b>Spielen</b>: die Kamera fliegt an den Spieltisch, darunter erscheinen eine Spielleiste und eine Bildschirm-Tastatur. Wähle das Manual (Choir, Great, Swell, Solo oder Pedal), verschiebe die Oktave mit − / + und spiele – mit den Fingern auch Akkorde. Über der Tastatur verschiebt die kleine Übersichtsleiste den sichtbaren Ausschnitt; Ziehen über die Tasten ergibt ein Glissando.</p>
-<p>Du kannst auch direkt im 3D-Bild die Tasten, Pedale, Registerzüge und Kolben antippen. Im Spielmodus dreht ein einzelner Finger die Kamera nicht; mit zwei Fingern zoomst und verschiebst du. Noch einmal <b>Spielen</b> beendet den Modus und stellt die vorige Ansicht wieder her.</p>
-<p class="rah-kbd-only">Mit der Computertastatur: weiße Tasten ${K('A S D F G H J K L Ö Ä')}, schwarze ${K('W E T Z U O P')}, Oktave ${K('Y')} / ${K('X')}, Manual ${K('F1')}–${K('F5')}. Ein MIDI-Keyboard verbindest du in der Spielleiste mit „MIDI-Keyboard verbinden“.</p>
+<h3>Spielen und Hören</h3>
+<p>Tasten, Pedale, Registerzüge und Kolben im 3D-Bild anklicken oder antippen – jederzeit und in jeder Ansicht, mit mehreren Fingern auch Akkorde. Was auf einer Taste beginnt, spielt; ein Finger auf freier Fläche dreht die Kamera, zwei Finger zoomen und verschieben.</p>
+<p>Die <b>Spielleiste</b> unten: <b>▶</b> spielt Bachs Toccata und Fuge d-Moll BWV 565, <b>⏸</b> hält an, <b>■</b> beendet. Im Fortschrittsbalken springst du an jede Stelle; die Marken zeigen Toccata, Fuge und Schluss. Du kannst jederzeit mitspielen – das Stück läuft weiter. Daneben wählst du das Manual (Choir, Great, Swell, Solo, Pedal), blendest die <b>Tastatur</b> ein (Ziehen über die Tasten = Glissando) und fliegst <b>Zum Spieltisch</b>; noch einmal drücken führt zur vorigen Ansicht zurück.</p>
+<p><b>Mehr</b> öffnet Oktave, fertige Klänge, Schweller, MIDI-Keyboard, eigene MIDI-Datei, Lautstärke, Hall und die Interpretation (Spielweise, Tempo, Freiheit, Artikulation). Mit dem Pfeil rechts lässt sich die Spielleiste klein machen.</p>
+<p class="rah-kbd-only">Mit der Computertastatur: weiße Tasten ${K('A S D F G H J K L Ö Ä')}, schwarze ${K('W E T Z U O P')}, Oktave ${K('Y')} / ${K('X')}, Manual ${K('F1')}–${K('F5')}, ${K('Leertaste')} Pause / weiter.</p>
 <h3>So ziehst du Register</h3>
-<p>In der Spielleiste oder unter <b>Register</b> wählst du fertige Klänge: <b>Leise</b>, <b>Mittel</b>, <b>Voll</b>, <b>Tutti</b> (noch einmal tippen = zurück) und <b>Alles ab</b>. Einzelne Register findest du unter <b>Register</b> nach Werken sortiert oder über die Suche (Name, Fußtonlage oder Nummer 1–147). Zungenregister sind rot beschriftet. Koppeln, Kolben, Setzer, Schwelltritte und das MIDI-Gerät stehen unter „Erweitert“.</p>
-<h3>Demo hören</h3>
-<p><b>Hören</b> spielt Bachs Toccata und Fuge d-Moll BWV 565 mit eigener Registrierung oder eine eigene MIDI-Datei. Während der Wiedergabe kannst du im Fortschrittsbalken an jede Stelle tippen oder ziehen; die Marken zeigen Toccata, Fuge und Schluss. „Interpretation“ öffnet die Regler für Tempo, Freiheit und Artikulation. Mitspielen ist jederzeit möglich.</p>
+<p>Unter <b>Mehr</b> in der Spielleiste oder unter <b>Register</b> wählst du fertige Klänge: <b>Leise</b>, <b>Mittel</b>, <b>Voll</b>, <b>Tutti</b> (noch einmal tippen = zurück) und <b>Alles ab</b>. Einzelne Register findest du unter <b>Register</b> nach Werken sortiert oder über die Suche (Name, Fußtonlage oder Nummer 1–147). Zungenregister sind rot beschriftet. Koppeln, Kolben, Setzer, Schwelltritte und das MIDI-Gerät stehen unter „Erweitert“.</p>
 <h3>Technik ansehen</h3>
 <p><b>Technik</b> macht Gehäuse und Pfeifen durchscheinend und zeigt Wind (blau), Elektrik (gelb) und Mechanik (rot). Tippe auf eine Station oder gehe sie mit „Weiter ›“ der Reihe nach durch. Unter <b>Ansicht</b> findest du feste Blickwinkel und „Gehäuse ausblenden“.</p>
 `;
@@ -1693,7 +1740,7 @@ const HELP_HTML_SHORTCUTS = `
   <dt>Manual</dt><dd>${K('F1')} Choir · ${K('F2')} Great · ${K('F3')} Swell · ${K('F4')} Solo · ${K('F5')} Pedal – gilt für Computertastatur, Bildschirm-Tastatur und MIDI-Kanal 1.</dd>
   <dt>Generalkolben</dt><dd>${K('1')} … ${K('9')} ${K('0')} = General 1–10 (auch Ziffernblock).</dd>
   <dt>Divisionalkolben</dt><dd>${K('⇧')} + ${K('1')} … ${K('0')} für das gewählte Manual (Choir: 1–5 Choir, 6–0 Orchestral; Solo: 1–5 Solo, 6–0 feste Bombard-Kolben; Pedal: Fußtritte 1–10).</dd>
-  <dt>Auslöser</dt><dd>${K('Entf')} = Generalauslöser. ${K('Esc')} schließt zuerst die offene Tafel, beendet sonst eine Wiedergabe, sonst Generalauslöser.</dd>
+  <dt>Auslöser</dt><dd>${K('Entf')} = Generalauslöser. ${K('Esc')} schließt zuerst die offene Tafel bzw. „Mehr“, beendet sonst eine Wiedergabe, sonst Generalauslöser.</dd>
   <dt>Sequenzer</dt><dd>${K('+')} vor, ${K('-')} zurück durch die Generalkombinationen.</dd>
   <dt>Setzer</dt><dd>${K('*')} oder ${K('Einfg')}; danach einen Kolben drücken speichert die Registrierung (bleibt im Browser).</dd>
   <dt>Schweller</dt><dd>${K('Bild↑')} / ${K('Bild↓')} öffnet / schließt den Schwellkasten des gewählten Manuals um 10 % (mit ${K('⇧')} ganz).</dd>
@@ -1706,8 +1753,9 @@ const HELP_HTML_SHORTCUTS = `
 const HELP_HTML_DETAILS = `
 <details class="rah-fold"><summary>Demo und MIDI-Dateien</summary>
 <ul>${DEMO_PIECES.map((p) => `<li><b>${p.title}</b> – ${p.subtitle}${p.source ? ` <small>(Quelle: ${p.source.credit}, ${p.source.licence})</small>` : ''}</li>`).join('')}</ul>
-<p>Vollständige Toccata und Fuge (143 Takte, rund 8½ Minuten), maschinell aus dem gemeinfreien Mutopia-Notensatz übernommen. Deine eigene Registrierung (auch die Schwelltritte) wird danach wiederhergestellt. Die Interpretationsregler wirken sofort an derselben Stelle und bleiben gespeichert.</p>
-<p>Eine eigene MIDI-Datei (.mid/.midi, Format 0 und 1, bis 4 MB, höchstens ${MIDI_MAX_SECONDS / 60} Minuten, höchstens ${MIDI_MAX_POLYPHONY} gleichzeitige Töne) lädst du unter <b>Hören</b><span class="rah-kbd-only"> oder ziehst sie auf die Seite</span>. Sie wird nur im Browser gelesen und spielt mit der <b>aktuellen</b> Registrierung. Kanäle bzw. Spuren: 1. → Great, 2. → Swell, 3. → Choir, 4. → Solo; eine tiefe Bassstimme geht ins Pedal. Kanal 10 wird ignoriert.</p>
+<p>Vollständige Toccata und Fuge (143 Takte, rund 10½ Minuten, in der bisherigen Spielweise 9), maschinell aus dem gemeinfreien Mutopia-Notensatz übernommen. Deine eigene Registrierung (auch die Schwelltritte) wird danach wiederhergestellt. Die Interpretationsregler wirken sofort an derselben Stelle und bleiben gespeichert.</p>
+${DEMO_PIECES.filter((p) => p.performanceSource).map((p) => `<p><b>Spielweise „Gemessen“</b> (Voreinstellung; „Bisherige“ wählt die frühere Interpretation): ${p.performanceSource.credit} <small>(<a href="${p.performanceSource.url}" target="_blank" rel="noopener">Aufnahme</a>, <a href="${p.performanceSource.licenceUrl}" target="_blank" rel="noopener">${p.performanceSource.licence}</a>)</small></p>`).join('')}
+<p>Eine eigene MIDI-Datei (.mid/.midi, Format 0 und 1, bis 4 MB, höchstens ${MIDI_MAX_SECONDS / 60} Minuten, höchstens ${MIDI_MAX_POLYPHONY} gleichzeitige Töne) lädst du in der Spielleiste unter <b>Mehr</b><span class="rah-kbd-only"> oder ziehst sie auf die Seite</span>; danach wählst du dort zwischen ihr und der Toccata. Sie wird nur im Browser gelesen und spielt mit der <b>aktuellen</b> Registrierung. Kanäle bzw. Spuren: 1. → Great, 2. → Swell, 3. → Choir, 4. → Solo; eine tiefe Bassstimme geht ins Pedal. Kanal 10 wird ignoriert.</p>
 <p>MIDI-Keyboard: Kanal 1 spielt das gewählte Manual, Kanal 2–5 Choir, Great, Swell, Solo, Kanal 6 das Pedal.</p>
 </details>
 <details class="rah-fold"><summary>Technik-Modus</summary>
@@ -1756,16 +1804,20 @@ export const helpHtml = () => HELP_HTML_TASKS + HELP_HTML_SHORTCUTS + HELP_HTML_
 // ---------------------------------------------------------------------------
 export const START_STORAGE_KEY = 'rah-orgel-gestartet';
 export const LEGEND_STORAGE_KEY = 'rah-orgel-tastenhilfe';
-/** the five main actions of the app bar (+ the "?" for Hilfe) */
+/** the three main actions of the app bar (+ the "?" for Hilfe); playing and listening live in the Spielleiste */
 export const MAIN_ACTIONS = [
-  { id: 'spielen', label: 'Spielen', icon: 'keys', title: 'Selbst spielen: Kamera an den Spieltisch, Spielleiste und Bildschirm-Tastatur' },
-  { id: 'hoeren', label: 'Hören', icon: 'listen', title: 'Toccata und Fuge BWV 565 oder eigene MIDI-Datei hören' },
   { id: 'register', label: 'Register', icon: 'stops', title: 'Register, Koppeln und Kolben' },
   { id: 'ansicht', label: 'Ansicht', icon: 'view', title: 'Blickwinkel und Gehäuse' },
   { id: 'technik', label: 'Technik', icon: 'tech', title: `Technik-Modus: Wind, Elektrik, Mechanik (${TECHNIK_KEY})` },
 ];
-const SHEETS = ['hoeren', 'register', 'ansicht', 'technik', 'hilfe'];
-const SHEET_TITLES = { hoeren: 'Hören', register: 'Register', ansicht: 'Ansicht', technik: 'Technik', hilfe: 'Hilfe' };
+const SHEETS = ['register', 'ansicht', 'technik', 'hilfe'];
+const SHEET_TITLES = { register: 'Register', ansicht: 'Ansicht', technik: 'Technik', hilfe: 'Hilfe' };
+export const KEYBOARD_STORAGE_KEY = 'rah-orgel-bildschirmtastatur';
+export const BAR_MIN_STORAGE_KEY = 'rah-orgel-spielleiste-klein';
+/** touch drags on empty space need this many px before they orbit while the camera is at the console */
+export const CONSOLE_ORBIT_SLOP_PX = 24;
+/** short title of a piece for the Spielleiste ("Toccata und Fuge d-Moll") */
+export const shortTitle = (t) => String(t || '').replace(/\s+BWV\s*\d+.*$/, '');
 const SEEK_STEP = 5, SEEK_PAGE = 30, SEEK_SNAP_PX = 8;
 
 export function initInteraction(ctx) {
@@ -1945,7 +1997,6 @@ export function initInteraction(ctx) {
     releaseUserNotes();
     if (p.notices && p.notices.length) status(p.notices.join(' '));
     demo.start(p);
-    if (isPhone() && currentSheet === 'hoeren') closeSheet();
   }
   // performance options of the built-in pieces (sliders in the player strip), persisted
   let perfOpts = loadPerformanceOptions(storage);
@@ -1957,8 +2008,31 @@ export function initInteraction(ctx) {
     audio.unlock();
     dismissStart();
     releaseUserNotes();
+    selectedPiece = 'builtin';
     demo.start(builtInPiece(def, compiled), { at: Math.max(0, +at || 0) });
-    if (isPhone() && currentSheet === 'hoeren') closeSheet();
+  }
+  // piece of the ▶ button: the built-in Toccata, or the last loaded MIDI file
+  let selectedPiece = 'builtin';
+  let midiLoaded = null;
+  /** ▶ when nothing is loaded: start the selected piece */
+  function playSelected() {
+    if (selectedPiece === 'midi' && midiLoaded) playPiece(midiLoaded);
+    else playBuiltIn(DEMO_PIECES[0].id);
+  }
+  /** the ▶ / ⏸ button: start, pause or resume */
+  function togglePlay() {
+    audio.unlock();
+    dismissStart();
+    if (demo.isPlaying()) return togglePause();
+    playSelected();
+    return true;
+  }
+  /** choose the piece of the ▶ button; while something plays, the chosen piece starts */
+  function selectPiece(which) {
+    if (which === 'midi' && !midiLoaded) return false;
+    selectedPiece = which === 'midi' ? 'midi' : 'builtin';
+    if (demo.isPlaying()) playSelected(); else syncPlayer(false, null);
+    return true;
   }
   /** new options: re-compile the running built-in piece and continue at the same musical position */
   function setPerformanceOptions(next, { persist = true } = {}) {
@@ -1978,6 +2052,8 @@ export function initInteraction(ctx) {
   }
   function syncPerformanceControls() {
     for (const c of PERFORMANCE_CONTROLS) if (ui.perf && ui.perf[c.id]) showPerformanceValue(c.id, Math.round(perfOpts[c.id] * 100));
+    const cur = perfOpts.interpretation;
+    for (const b of (ui.perf && ui.perf.interpBtns) || []) b.setAttribute('aria-pressed', b.getAttribute('data-interp') === cur ? 'true' : 'false');
   }
   function showPerformanceValue(id, v) {
     const input = ui.perf && ui.perf[id];
@@ -1993,7 +2069,9 @@ export function initInteraction(ctx) {
     const mapped = midiToScore(parsed);
     if (!mapped.ok) { showError(mapped.error); return mapped; }
     const title = String(name || 'MIDI-Datei').replace(/\.(mid|midi|smf|kar)$/i, '') || 'MIDI-Datei';
-    playPiece(midiPiece(title, mapped));
+    midiLoaded = midiPiece(title, mapped);
+    selectedPiece = 'midi';
+    playPiece(midiLoaded);
     return mapped;
   }
   async function playMidiFile(file) {
@@ -2025,29 +2103,51 @@ export function initInteraction(ctx) {
     return [sec ? sec.title : '', `Takt ${pos.bar}`, mark ? mark.label : ''].filter(Boolean).join(' · ');
   }
   const sectionNameAt = (t) => { let name = ''; for (const s of sectionsOf(demo.piece())) if (t >= s.time - 0.31) name = s.title; return name; };
+  /** title + subtitle of the Spielleiste when nothing plays (the piece ▶ would start) */
+  function idleTitle() {
+    if (selectedPiece === 'midi' && midiLoaded) return { title: midiLoaded.title, sub: 'MIDI-Datei · spielt mit deiner Registrierung', full: midiLoaded.title };
+    const d = DEMO_PIECES[0];
+    const bwv = /BWV\s*\d+/.exec(d.title);
+    return { title: shortTitle(d.title), sub: [d.composer, bwv ? bwv[0] : ''].filter(Boolean).join(' · '), full: d.title };
+  }
+  /** Spielleiste state: ▶ / ⏸ (+ indicator dot), ■ and the seek row only while a piece is loaded */
   function syncPlayer(playing, piece, update) {
-    if (ui.player) {
-      ui.player.hidden = !playing;
+    if (ui.sl) {
+      ui.sl.classList.toggle('rah-loaded', playing);
+      ui.slStop.hidden = !playing;
+      ui.slSeekRow.hidden = !playing;
+      const paused = playing && demo.isPaused();
+      const running = playing && !paused;
+      ui.slPP.replaceChildren?.(icon(running ? 'pause' : 'play'));
+      ui.slPP.classList.toggle('rah-on', playing);
+      const idle = idleTitle();
+      const label = running ? 'Pause' : paused ? 'Weiter' : `${idle.full} abspielen`;
+      ui.slPP.setAttribute('aria-label', label);
+      ui.slPP.title = running ? 'Pause (Leertaste)' : paused ? 'Weiter (Leertaste)' : `${idle.full} abspielen`;
+      if (ui.pill) ui.pill.classList.toggle('rah-on', playing);
       if (playing) {
-        ui.plTitle.textContent = piece.title;
-        ui.plInterp.hidden = !piece.builtIn;
-        const paused = demo.isPaused();
-        ui.plPP.replaceChildren?.(icon(paused ? 'play' : 'pause'));
-        ui.plPP.setAttribute('aria-label', paused ? 'Weiter' : 'Pause');
-        ui.plPP.title = paused ? 'Weiter (Leertaste)' : 'Pause (Leertaste)';
+        ui.slTitle.textContent = piece.builtIn ? shortTitle(piece.title) : piece.title;
+        ui.slTitle.title = piece.title;
         if (!update) buildTicks(piece);
         syncPerformanceControls();
         shownSecond = -1; posText = '';
         updatePlayer(true);
+      } else {
+        ui.slTitle.textContent = idle.title;
+        ui.slTitle.title = idle.full;
+        ui.slSub.textContent = idle.sub;
+        posText = '';
       }
     }
-    if (ui.listenBtn) {
-      const b = playing && piece.builtIn;
-      ui.listenBtn.textContent = b ? '■ Stoppen' : '▶ Abspielen';
-      ui.listenBtn.classList.toggle('rah-primary', !b);
+    syncPieces();
+    syncLayout();
+  }
+  function syncPieces() {
+    for (const b of ui.pieceBtns || []) {
+      const which = b.getAttribute('data-piece');
+      if (which === 'midi') { b.hidden = !midiLoaded; if (midiLoaded) { b.textContent = midiLoaded.title; b.title = `MIDI-Datei: ${midiLoaded.title}`; } }
+      b.setAttribute('aria-pressed', (which === 'midi' ? selectedPiece === 'midi' && !!midiLoaded : selectedPiece !== 'midi' || !midiLoaded) ? 'true' : 'false');
     }
-    ui.acts.get('hoeren')?.classList.toggle('rah-on', playing);
-    syncDockMode();
   }
   function buildTicks(piece) {
     if (!ui.seekTicks) return;
@@ -2071,17 +2171,17 @@ export function initInteraction(ctx) {
     const sec = Math.floor(t);
     if (sec !== shownSecond) {
       shownSecond = sec;
-      ui.plTime.textContent = `${formatTime(Math.min(t, dur))} / ${formatTime(dur)}`;
+      ui.slTime.textContent = `${formatTime(Math.min(t, dur))} / ${formatTime(dur)}`;
       ui.seek.setAttribute('aria-valuemax', String(Math.round(dur)));
       ui.seek.setAttribute('aria-valuenow', String(Math.round(Math.min(t, dur))));
       const sn = sectionNameAt(t);
       ui.seek.setAttribute('aria-valuetext', `${formatTime(Math.min(t, dur))} von ${formatTime(dur)}${sn ? ` · ${sn}` : ''}`);
     }
     const txt = positionText(t);
-    if (txt !== posText) { posText = txt; ui.plSub.textContent = txt; }
+    if (txt !== posText) { posText = txt; ui.slSub.textContent = txt; }
   }
   function updatePlayer(force = false) {
-    if (!ui.player || ui.player.hidden || !demo.isPlaying()) return;
+    if (!ui.seek || bar.min || !demo.isPlaying()) return;
     if (scrub && !force) return;
     renderProgress(scrub ? scrub.t : demo.progress().elapsed);
   }
@@ -2137,8 +2237,9 @@ export function initInteraction(ctx) {
     ui.seekTip.hidden = false;
   }
 
+  /** every note played by the user (3D keys, computer keyboard, on-screen keyboard, MIDI):
+   *  playing along is the normal case, a running piece is never stopped */
   function userPress(source, midi, manual) {
-    if (demo.stopsOnUserInput()) demo.stop(); // built-in pieces and MIDI files keep running
     dismissStart();
     book.press(source, midi, manual);
   }
@@ -2164,8 +2265,9 @@ export function initInteraction(ctx) {
   }
   let camAnim = null;
   /** animated camera flight (same easing / duration as the presets) to a { pos, target, fit?, exact? } view */
-  function flyTo(view) {
+  function flyTo(view, { seat: keepSeat = false } = {}) {
     if (!view || !THREE) return false;
+    if (!keepSeat && seat) { seat = null; syncSeat(); } // another view: "Zum Spieltisch" is no longer active
     let pos = view.pos, target = view.target;
     if (!view.exact) {
       const ins = viewInsets();
@@ -2178,7 +2280,6 @@ export function initInteraction(ctx) {
   function goToPreset(id) {
     const p = CAMERA_PRESETS.find((x) => x.id === id) || (tk.on ? tk.presets.find((x) => x.id === id) : null);
     if (!p) return false;
-    play.saved = null; // a view chosen in play mode stays when play mode ends
     return flyTo(p);
   }
   updaters.push((time, dt) => {
@@ -2191,11 +2292,11 @@ export function initInteraction(ctx) {
     requestRender(0.2); // let OrbitControls damping settle after the flight
   });
 
-  // ---- play mode ------------------------------------------------------------------
-  // Camera at the console aimed at the selected manual (pedal: pedalboard), play bar + on-screen
-  // keyboard in the dock. Touch rule: in play mode ONE finger never moves the camera (a slipped
-  // finger cannot spin the view away); two fingers pinch-zoom / pan. Mouse orbit is unchanged.
-  const play = { on: false, saved: null, touchOne: undefined, osk: null, oskChosen: false };
+  // ---- "Zum Spieltisch": camera shortcut only --------------------------------------
+  // Flies to the organist's view of the selected manual (pedal: pedalboard) and remembers the
+  // previous view; pressing again flies back. Nothing else changes (stops, playback, input, touch
+  // configuration). Choosing another view (preset, station) ends it; a manual change follows it.
+  let seat = null; // camera before "Zum Spieltisch" ({ pos, target, exact }) while it is active
   /** organist's view of manual m (world coordinates from the console api, else the 'spieltisch' preset) */
   function playView(m) {
     const g = ctx.groups && ctx.groups.console;
@@ -2214,58 +2315,67 @@ export function initInteraction(ctx) {
     const p = CAMERA_PRESETS.find((x) => x.id === 'spieltisch');
     return { pos: p.pos, target: [p.target[0], p.target[1] + 0.05 * (m - 1), p.target[2]], fit: [0.95, 0.5] };
   }
-  function setPlayMode(on) {
+  function setConsoleView(on) {
     on = !!on;
-    if (on === play.on) return false;
-    play.on = on;
-    dismissStart();
+    if (on === !!seat) return false;
     if (on) {
-      audio.unlock();
-      play.saved = { pos: camera.position.toArray(), target: controls.target.toArray(), exact: true };
-      if (controls.touches) { play.touchOne = controls.touches.ONE; controls.touches.ONE = null; }
-      if (!play.oskChosen) play.osk = touchOnly() || isPhone();
-      if (ui.legend && !touchOnly() && !store.get(LEGEND_STORAGE_KEY)) ui.legend.hidden = false;
-      if (isPhone() && currentSheet) closeSheet();
+      const saved = { pos: camera.position.toArray(), target: controls.target.toArray(), exact: true };
+      flyTo(playView(activeManual), { seat: true });
+      seat = saved;
     } else {
-      if (controls.touches && play.touchOne !== undefined) controls.touches.ONE = play.touchOne;
-      releaseOsk();
-      if (ui.legend) ui.legend.hidden = true;
+      const back = seat;
+      seat = null;
+      flyTo(back, { seat: true });
     }
-    syncPlayUI();
-    if (on) flyTo(playView(activeManual));
-    else if (play.saved) flyTo(play.saved);
-    if (!on) play.saved = null;
-    status(on ? `Spielmodus: ${MANUAL_LABELS[activeManual]}` : 'Spielmodus beendet');
+    syncSeat();
     requestRender(0.5);
     return true;
   }
-  const togglePlayMode = () => setPlayMode(!play.on);
+  const toggleConsoleView = () => setConsoleView(!seat);
+  function syncSeat() {
+    if (!ui.slCon) return;
+    ui.slCon.setAttribute('aria-pressed', seat ? 'true' : 'false');
+    ui.slCon.title = seat ? 'Zurück zur vorigen Ansicht' : `Zum Spieltisch: Blick auf ${MANUAL_LABELS[activeManual]}`;
+    ui.slCon.setAttribute('aria-label', seat ? 'Zurück zur vorigen Ansicht' : 'Zum Spieltisch');
+  }
+
+  // ---- Spielleiste state: on-screen keyboard, "Mehr" panel, minimised ---------------
+  const bar = { osk: store.get(KEYBOARD_STORAGE_KEY) === '1', min: store.get(BAR_MIN_STORAGE_KEY) === '1', more: false };
   function setKeyboardVisible(v) {
-    play.osk = !!v; play.oskChosen = true;
-    if (!play.osk) releaseOsk();
-    syncPlayUI();
+    bar.osk = !!v;
+    store.set(KEYBOARD_STORAGE_KEY, bar.osk ? '1' : '0');
+    if (bar.osk && bar.min) { bar.min = false; store.set(BAR_MIN_STORAGE_KEY, '0'); }
+    syncBar();
   }
-  function syncPlayUI() {
-    const act = ui.acts.get('spielen');
-    if (act) act.setAttribute('aria-pressed', play.on ? 'true' : 'false');
-    if (ui.root) { if (play.on) ui.root.setAttribute('data-play', ''); else ui.root.removeAttribute('data-play'); }
-    if (ui.playbar) ui.playbar.hidden = !play.on;
-    let build = false;
-    if (ui.osk) {
-      const show = play.on && !!play.osk;
-      build = show && ui.osk.hidden;
-      ui.osk.hidden = !show;
-    }
-    if (ui.oskToggle) ui.oskToggle.setAttribute('aria-pressed', play.osk ? 'true' : 'false');
-    syncDockMode(); // un-hides the dock first, so the keyboard can measure and scroll
+  /** minimised: only a pill remains (keyboard hidden too); playback and 3D playing continue */
+  function setBarMinimised(v) {
+    bar.min = !!v;
+    store.set(BAR_MIN_STORAGE_KEY, bar.min ? '1' : '0');
+    if (bar.min) bar.more = false;
+    syncBar();
+    if (!bar.min) updatePlayer(true);
+    try { (bar.min ? ui.pill : ui.slMin)?.focus({ preventScroll: true }); } catch { /* ignore */ }
+  }
+  function setMoreOpen(v) {
+    bar.more = !!v;
+    if (bar.more) { if (bar.min) { bar.min = false; store.set(BAR_MIN_STORAGE_KEY, '0'); } if (isPhone() && currentSheet) closeSheet(false); }
+    syncBar();
+  }
+  function syncBar() {
+    if (!bar.osk || bar.min) releaseOsk();
+    if (!ui.dock) return;
+    ui.dock.hidden = bar.min;
+    if (ui.pill) ui.pill.hidden = !bar.min;
+    if (ui.more) ui.more.hidden = !bar.more;
+    if (ui.slMore) ui.slMore.setAttribute('aria-expanded', bar.more ? 'true' : 'false');
+    if (ui.slKb) ui.slKb.setAttribute('aria-pressed', bar.osk ? 'true' : 'false');
+    const show = bar.osk && !bar.min;
+    const build = show && ui.osk.hidden;
+    ui.osk.hidden = !show;
+    if (ui.root) { if (show) ui.root.setAttribute('data-osk', ''); else ui.root.removeAttribute('data-osk'); }
+    syncLayout(); // the dock is visible again first, so the keyboard can measure and scroll
     if (build) buildOsk();
-  }
-  /** phones with the keyboard showing, and low landscape screens in play mode: the player strip
-   *  collapses to a thin line (play / pause + bar + time) */
-  function syncDockMode() {
-    if (ui.player) ui.player.classList.toggle('rah-thin', play.on && !ui.player.hidden && ((isPhone() && !!play.osk) || vh() <= 500));
-    if (ui.dock) ui.dock.hidden = [...(ui.dock.children || [])].every((c) => c.hidden);
-    syncLayout();
+    requestRender(0.3);
   }
   function syncLayout() {
     if (!ui.root || !ui.dock || !ui.root.style || !ui.root.style.setProperty) return;
@@ -2273,7 +2383,7 @@ export function initInteraction(ctx) {
     ui.root.style.setProperty('--dock-h', `${h}px`);
   }
 
-  // ---- on-screen keyboard (play mode) ------------------------------------------------
+  // ---- on-screen keyboard ---------------------------------------------------------------
   const oskPtr = new Map(); // pointerId -> { src, midi, manual }
   function oskCompass(m) { return [MANUAL_MIN, m === MANUAL_PEDAL ? PEDAL_MAX : MANUAL_MAX]; }
   function buildOsk() {
@@ -2510,6 +2620,15 @@ export function initInteraction(ctx) {
   let hover = null;
   let lastHover = null;
   let tap = null; // pointerdown on empty scene: a short tap there closes the open sheet
+  // At the console ("Zum Spieltisch") a single finger on empty space must move a little further
+  // before it orbits: OrbitControls gets the pointer as usual, but rotates by 0 until then.
+  let orbitGate = null; // { id, x, y, speed }
+  const sceneTouches = new Set(); // touch pointers that started on empty space (orbit / pinch)
+  function openOrbitGate() {
+    if (!orbitGate) return;
+    controls.rotateSpeed = orbitGate.speed;
+    orbitGate = null;
+  }
 
   function classify(ud) {
     if (!ud || typeof ud !== 'object') return null;
@@ -2551,17 +2670,27 @@ export function initInteraction(ctx) {
     }
   }
 
-  // Every pointer (mouse, pen, each finger) is tracked by its pointerId: two fingers on two keys
-  // play two notes; releasing one keeps the other. A pointer that starts on a control disables
-  // OrbitControls until the last such pointer is up (this listener runs in the capture phase,
-  // before OrbitControls' own pointerdown), so a finger on a key never orbits.
+  // Touch rule (always, in every view): a pointer that starts on a pickable (key, drawknob,
+  // piston, swell pedal) plays and never orbits; one finger dragged on empty space orbits; two
+  // fingers pinch / pan. Every pointer (mouse, pen, each finger) is tracked by its pointerId: two
+  // fingers on two keys play two notes; releasing one keeps the other. A pointer that starts on a
+  // control disables OrbitControls until the last such pointer is up (this listener runs in the
+  // capture phase, before OrbitControls' own pointerdown).
   function onPointerDown(e) {
     dismissStart();
+    openOrbitGate(); // a second finger (pinch) or any new pointer never stays gated
     if (e.pointerType === 'mouse' && e.button !== 0) { camAnim = null; tap = null; return; }
     const hit = pick(e.clientX, e.clientY);
     if (!hit) {
       camAnim = null;
       tap = pointers.size ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, t: perfNow() };
+      if (e.pointerType === 'touch') {
+        if (seat && !pointers.size && !sceneTouches.size && Number.isFinite(controls.rotateSpeed)) {
+          orbitGate = { id: e.pointerId, x: e.clientX, y: e.clientY, speed: controls.rotateSpeed };
+          controls.rotateSpeed = 0;
+        }
+        sceneTouches.add(e.pointerId);
+      }
       return;
     }
     tap = null;
@@ -2588,6 +2717,7 @@ export function initInteraction(ctx) {
     const state = pointers.get(e.pointerId);
     if (!state) {
       if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap = null;
+      if (orbitGate && orbitGate.id === e.pointerId && Math.hypot(e.clientX - orbitGate.x, e.clientY - orbitGate.y) > CONSOLE_ORBIT_SLOP_PX) openOrbitGate();
       if (e.pointerType !== 'touch' && !e.buttons) hover = { x: e.clientX, y: e.clientY };
       return;
     }
@@ -2610,6 +2740,8 @@ export function initInteraction(ctx) {
 
   function endPointer(e) {
     const state = pointers.get(e.pointerId);
+    if (orbitGate && orbitGate.id === e.pointerId) openOrbitGate();
+    sceneTouches.delete(e.pointerId);
     if (!state) {
       if (e.type === 'pointerup' && tap && tap.id === e.pointerId) {
         const ok = Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= 8 && perfNow() - tap.t < 0.5;
@@ -2708,11 +2840,12 @@ export function initInteraction(ctx) {
     const changed = m !== activeManual;
     if (changed) { releaseKbd(); releaseOsk(); }
     activeManual = m;
-    for (const list of [ui.manualBtns || [], ui.pbManualBtns || []]) for (const [i, b] of list.entries()) b.setAttribute('aria-pressed', i === m ? 'true' : 'false');
+    for (const list of [ui.manualBtns || [], ui.slManualBtns || []]) for (const [i, b] of list.entries()) b.setAttribute('aria-pressed', i === m ? 'true' : 'false');
     syncOctave();
     syncPlaySwell();
+    syncSeat();
     if (ui.osk && !ui.osk.hidden && (changed || ui.oskManual !== m)) buildOsk();
-    if (play.on && changed) flyTo(playView(m));
+    if (seat && changed) flyTo(playView(m), { seat: true }); // "Zum Spieltisch" follows the manual
     status(`Spielt ${MANUAL_LABELS[m]}`);
   }
 
@@ -2752,6 +2885,7 @@ export function initInteraction(ctx) {
       e.preventDefault();
       if (e.repeat) return;
       if (currentSheet) { closeSheet(); return; }
+      if (bar.more) { setMoreOpen(false); try { ui.slMore.focus({ preventScroll: true }); } catch { /* ignore */ } return; }
       if (demo.isPlaying()) { demo.stop(); return; }
       pressPiston('general-cancel'); return;
     }
@@ -2799,6 +2933,8 @@ export function initInteraction(ctx) {
     codeNotes.clear();
     releaseUserNotes();
     oskPtr.clear();
+    openOrbitGate();
+    sceneTouches.clear();
     if (pointers.size) { pointers.clear(); controls.enabled = controlsWereEnabled; }
   }
   window.addEventListener('blur', panic);
@@ -2951,8 +3087,9 @@ export function initInteraction(ctx) {
     if (currentSheet === id) return true;
     for (const [sid, node] of ui.sheets) node.hidden = sid !== id;
     currentSheet = id;
-    for (const [aid, b] of ui.acts) if (aid !== 'spielen') b.setAttribute('aria-expanded', aid === id ? 'true' : 'false');
+    for (const [aid, b] of ui.acts) b.setAttribute('aria-expanded', aid === id ? 'true' : 'false');
     if (ui.root) ui.root.setAttribute('data-sheet', id);
+    if (isPhone() && bar.more) { bar.more = false; syncBar(); } // phones: the Spielleiste collapses to its primary row
     const sheet = ui.sheets.get(id);
     sheet.style.transform = '';
     syncLayout();
@@ -2968,7 +3105,7 @@ export function initInteraction(ctx) {
     const hadFocus = !!(sheet && typeof document !== 'undefined' && sheet.contains && sheet.contains(document.activeElement));
     sheet.hidden = true;
     currentSheet = null;
-    for (const [aid, b] of ui.acts) if (aid !== 'spielen') b.setAttribute('aria-expanded', 'false');
+    for (const b of ui.acts.values()) b.setAttribute('aria-expanded', 'false');
     if (ui.root) ui.root.removeAttribute('data-sheet');
     syncLayout();
     if (refocus && hadFocus) ui.acts.get(id)?.focus();
@@ -3018,12 +3155,25 @@ export function initInteraction(ctx) {
   }
 
   // ---- start card ------------------------------------------------------------------
+  // First run only: after the card (any first interaction dismisses it) the ▶ button is briefly
+  // highlighted and, on devices with a hardware keyboard, the key legend is shown once.
   let started = !!store.get(START_STORAGE_KEY);
+  let pulseTimer = null;
   function dismissStart() {
     if (started) return;
     started = true;
     store.set(START_STORAGE_KEY, '1');
     if (ui.start) ui.start.hidden = true;
+    if (ui.slPP) {
+      ui.slPP.classList.add('rah-pulse');
+      clearTimeout(pulseTimer);
+      pulseTimer = setTimeout(() => ui.slPP.classList.remove('rah-pulse'), 4800);
+    }
+    if (ui.legend && !touchOnly() && !store.get(LEGEND_STORAGE_KEY)) {
+      store.set(LEGEND_STORAGE_KEY, '1'); // once
+      ui.legend.hidden = false;
+      syncLayout();
+    }
   }
 
   // ---- DOM builders ----------------------------------------------------------------
@@ -3148,7 +3298,8 @@ export function initInteraction(ctx) {
   }
   function manualButtons(cls) {
     return MANUAL_LABELS.map((label, i) => {
-      const b = el('button', { class: cls, type: 'button', 'aria-pressed': i === activeManual ? 'true' : 'false', title: `${label} spielen (F${i + 1})`, 'data-manual': String(i) }, [el('kbd', { class: 'rah-hint-kbd', text: `F${i + 1}` }), label]);
+      const b = el('button', { class: cls, type: 'button', 'aria-pressed': i === activeManual ? 'true' : 'false', 'aria-label': label, title: `${label} spielen (F${i + 1})`, 'data-manual': String(i) },
+        [el('kbd', { class: 'rah-hint-kbd', text: `F${i + 1}` }), el('span', { class: 'rah-full', text: label }), el('span', { class: 'rah-short', 'aria-hidden': 'true', text: MANUAL_ROMAN[i] })]);
       b.addEventListener('click', () => setActiveManual(i));
       return b;
     });
@@ -3265,10 +3416,8 @@ export function initInteraction(ctx) {
     // ---- app bar
     const nav = el('nav', { class: 'rah-nav', 'aria-label': 'Hauptmenü' });
     for (const a of MAIN_ACTIONS) {
-      const attrs = { class: 'rah-act', type: 'button', title: a.title, 'data-action': a.id };
-      if (a.id === 'spielen') attrs['aria-pressed'] = 'false'; else { attrs['aria-expanded'] = 'false'; attrs['aria-controls'] = `rah-sheet-${a.id}`; }
-      const b = el('button', attrs, [icon(a.icon), el('span', { text: a.label })]);
-      b.addEventListener('click', () => { audio.unlock(); dismissStart(); if (a.id === 'spielen') togglePlayMode(); else toggleSheet(a.id); });
+      const b = el('button', { class: 'rah-act', type: 'button', title: a.title, 'data-action': a.id, 'aria-expanded': 'false', 'aria-controls': `rah-sheet-${a.id}` }, [icon(a.icon), el('span', { text: a.label })]);
+      b.addEventListener('click', () => { audio.unlock(); dismissStart(); toggleSheet(a.id); });
       ui.acts.set(a.id, b);
       nav.append(b);
     }
@@ -3277,29 +3426,6 @@ export function initInteraction(ctx) {
     ui.acts.set('hilfe', q);
     nav.append(q);
     ui.appbar = el('header', { class: 'rah-appbar rah-glass' }, [el('h1', { class: 'rah-brand', html: 'Royal Albert Hall <b>·</b> Orgel' }), nav]);
-
-    // ---- Hören
-    {
-      const { body } = makeSheet('hoeren');
-      const p = DEMO_PIECES[0];
-      ui.listenBtn = el('button', { class: 'rah-btn rah-big rah-primary', type: 'button', text: '▶ Abspielen' });
-      ui.listenBtn.addEventListener('click', () => { const cur = demo.piece(); if (demo.isPlaying() && cur && cur.builtIn) demo.stop(); else playBuiltIn(p.id); });
-      body.append(el('div', { class: 'rah-sec' }, [el('div', { class: 'rah-piece' }, [el('h3', { text: p.title, style: 'margin-top:0' }), el('small', { text: p.subtitle }), ui.listenBtn])]));
-      const load = el('button', { class: 'rah-btn rah-big', type: 'button', text: 'Eigene MIDI-Datei laden…' });
-      load.addEventListener('click', () => ui.fileInput?.click());
-      body.append(el('div', { class: 'rah-sec' }, [el('h3', { class: 'rah-sec-h', text: 'Eigene MIDI-Datei' }), load,
-        el('p', { class: 'rah-note', html: `.mid / .midi, bis ${MIDI_MAX_SECONDS / 60} Minuten<span class="rah-kbd-only">, auch per Ziehen &amp; Ablegen auf die Seite</span>. Spielt mit deiner Registrierung. Die Datei bleibt auf deinem Gerät.` })]));
-      const along = smallBtn('Mitspielen (Spielmodus)', 'Spielmodus öffnen und zur Wiedergabe mitspielen', () => { setPlayMode(true); }, 'rah-btn rah-big');
-      body.append(el('div', { class: 'rah-sec' }, [along]));
-      const slider = (label, value, onInput) => {
-        const input = el('input', { type: 'range', min: '0', max: '100', step: '1', value: String(Math.round(value * 100)), 'aria-label': label });
-        const out = el('output', { text: `${Math.round(value * 100)} %` });
-        input.addEventListener('input', () => { onInput(input.value / 100); out.textContent = `${input.value} %`; });
-        return el('label', { class: 'rah-slider' }, [el('span', { text: label }), input, out]);
-      };
-      body.append(el('div', { class: 'rah-sec' }, [el('h3', { class: 'rah-sec-h', text: 'Klang' }),
-        slider('Lautstärke', audio.getVolume(), (v) => audio.setVolume(v)), slider('Hall', audio.getReverb(), (v) => audio.setReverb(v))]));
-    }
 
     // ---- Register
     {
@@ -3414,24 +3540,17 @@ export function initInteraction(ctx) {
       body.innerHTML = helpHtml();
     }
 
-    // ---- dock: legend, player strip, play bar, on-screen keyboard
+    // ---- dock: legend, "Mehr" panel, Spielleiste, on-screen keyboard
     ui.dock = el('div', { class: 'rah-dock' });
     {
-      const ok = smallBtn('Verstanden', 'Hinweis ausblenden', () => { ui.legend.hidden = true; store.set(LEGEND_STORAGE_KEY, '1'); syncDockMode(); });
+      const ok = smallBtn('Verstanden', 'Hinweis ausblenden', () => { ui.legend.hidden = true; store.set(LEGEND_STORAGE_KEY, '1'); syncLayout(); });
       ui.legend = el('div', { class: 'rah-legend rah-glass rah-kbd-only', role: 'note' }, [el('p', {
-        html: `Computertastatur: ${K('A S D F G H J K L')} weiße Tasten, ${K('W E T Z U O P')} schwarze, ${K('Y')} / ${K('X')} Oktave, ${K('F1')}–${K('F5')} Manual, ${K('1')}–${K('0')} Generalkolben, ${K('Entf')} alles ab.`,
+        html: `Computertastatur: ${K('A S D F G H J K L')} weiße Tasten, ${K('W E T Z U O P')} schwarze, ${K('Y')} / ${K('X')} Oktave, ${K('F1')}–${K('F5')} Manual, ${K('Leertaste')} Pause, ${K('1')}–${K('0')} Generalkolben, ${K('Entf')} alles ab.`,
       }), ok]);
       ui.legend.hidden = true;
     }
+    // seekable progress bar (role=slider) with section ticks
     {
-      ui.plPP = el('button', { class: 'rah-btn rah-icon rah-pl-pp', type: 'button', 'aria-label': 'Pause' }, [icon('pause')]);
-      ui.plPP.addEventListener('click', () => togglePause());
-      const stopB = el('button', { class: 'rah-btn rah-icon rah-pl-stop', type: 'button', 'aria-label': 'Stopp', title: 'Wiedergabe beenden (Esc)' }, [icon('stop')]);
-      stopB.addEventListener('click', () => demo.stop());
-      ui.plTitle = el('b');
-      ui.plSub = el('small');
-      ui.plTime = el('span', { class: 'rah-pl-time', 'aria-hidden': 'true' });
-      // seekable bar
       ui.seekFill = el('span', { class: 'rah-seek-fill' });
       ui.seekThumb = el('span', { class: 'rah-seek-thumb' });
       ui.seekTicks = el('span', { class: 'rah-seek-ticks' });
@@ -3495,7 +3614,71 @@ export function initInteraction(ctx) {
         endScrub(true);
       });
       ui.seek.addEventListener('blur', () => { if (scrub && seekPtr === null) endScrub(true); });
-      // interpretation (built-in pieces)
+    }
+    // Spielleiste: ▶ / ⏸, title, ■, manual, Tastatur, Zum Spieltisch, Mehr, minimise + seek row
+    {
+      const labelled = (cls, ico, label, title, fn) => {
+        const b = el('button', { class: `rah-btn ${cls}`, type: 'button', title, 'aria-label': label }, [icon(ico), el('span', { class: 'rah-lbl', 'aria-hidden': 'true', text: label })]);
+        b.addEventListener('click', fn);
+        return b;
+      };
+      ui.slPP = el('button', { class: 'rah-btn rah-sl-pp', type: 'button', 'aria-label': 'Abspielen' }, [icon('play')]);
+      ui.slPP.addEventListener('click', () => togglePlay());
+      ui.slStop = el('button', { class: 'rah-btn rah-icon rah-sl-stop', type: 'button', 'aria-label': 'Stopp', title: 'Wiedergabe beenden (Esc)' }, [icon('stop')]);
+      ui.slStop.addEventListener('click', () => demo.stop());
+      ui.slStop.hidden = true;
+      ui.slTitle = el('b');
+      ui.slSub = el('small');
+      ui.slManualBtns = manualButtons('');
+      const seg = el('div', { class: 'rah-seg rah-sl-man', role: 'group', 'aria-label': 'Manual für Tastatur, Bildschirm-Tastatur und MIDI-Kanal 1' }, ui.slManualBtns);
+      ui.slKb = labelled('rah-sl-kb', 'keys', 'Tastatur', 'Bildschirm-Tastatur ein / aus', () => { audio.unlock(); setKeyboardVisible(!bar.osk); });
+      ui.slKb.setAttribute('aria-pressed', 'false');
+      ui.slCon = labelled('rah-sl-con', 'console', 'Zum Spieltisch', 'Zum Spieltisch', () => { dismissStart(); toggleConsoleView(); });
+      ui.slCon.setAttribute('aria-pressed', 'false');
+      ui.slMore = labelled('rah-sl-more', 'more', 'Mehr', 'Oktave, Klänge, Schweller, MIDI, eigene Datei, Lautstärke, Interpretation', () => setMoreOpen(!bar.more));
+      ui.slMore.setAttribute('aria-expanded', 'false');
+      ui.slMore.setAttribute('aria-controls', 'rah-more');
+      ui.slMin = el('button', { class: 'rah-btn rah-icon rah-sl-min', type: 'button', 'aria-label': 'Spielleiste klein machen', title: 'Spielleiste klein machen (Tastatur wird mit ausgeblendet)' }, [icon('chev')]);
+      ui.slMin.addEventListener('click', () => setBarMinimised(true));
+      ui.slTime = el('span', { class: 'rah-sl-time', 'aria-hidden': 'true' });
+      ui.slSeekRow = el('div', { class: 'rah-sl-seekrow' }, [ui.seek, ui.slTime]);
+      ui.slSeekRow.hidden = true;
+      ui.sl = el('div', { class: 'rah-sl rah-glass', role: 'region', 'aria-label': 'Spielleiste' }, [el('div', { class: 'rah-sl-grid' }, [
+        ui.slPP, el('div', { class: 'rah-sl-title' }, [ui.slTitle, ui.slSub]), ui.slStop, seg, ui.slKb, ui.slCon, ui.slMore, ui.slMin, ui.slSeekRow,
+      ])]);
+      ui.pill = el('button', { class: 'rah-sl-pill rah-glass', type: 'button', title: 'Spielleiste und Tastatur wieder zeigen', 'aria-label': 'Spielleiste zeigen' }, [el('span', { class: 'rah-pill-ico', 'aria-hidden': 'true' }, [icon('keys')]), 'Spielleiste']);
+      ui.pill.addEventListener('click', () => setBarMinimised(false));
+      ui.pill.hidden = true;
+    }
+    // "Mehr": Spielen (octave, quick registrations, swell, MIDI keyboard) | Hören (piece, file, sound, interpretation)
+    {
+      ui.pbSwell = el('input', { type: 'range', min: '0', max: '100', step: '1', value: '70' });
+      ui.pbSwell.addEventListener('input', () => setSwell(SWELL_BOX_OF_MANUAL[activeManual], ui.pbSwell.value / 100));
+      ui.pbSwellOut = el('output', { text: '70 %' });
+      ui.pbSwellLbl = el('span', { text: 'Schweller' });
+      const sw = el('label', { class: 'rah-pb-swell' }, [ui.pbSwellLbl, ui.pbSwell, ui.pbSwellOut]);
+      const playCol = el('section', { class: 'rah-more-col', 'aria-label': 'Spielen' }, [
+        el('h3', { class: 'rah-sec-h', text: 'Spielen' }),
+        el('div', { class: 'rah-row' }, [octaveGroup(), sw]),
+        el('div', { class: 'rah-quick', role: 'group', 'aria-label': 'Fertige Registrierungen' }, quickRow('rah-btn')),
+        el('div', { class: 'rah-row' }, [midiButton('rah-btn')]),
+      ]);
+      // piece choice + own MIDI file
+      ui.pieceBtns = [];
+      const pieceBtn = (which, text, title) => {
+        const b = el('button', { class: 'rah-btn rah-chip', type: 'button', 'data-piece': which, 'aria-pressed': 'false', text, title });
+        b.addEventListener('click', () => { audio.unlock(); dismissStart(); selectPiece(which); });
+        ui.pieceBtns.push(b);
+        return b;
+      };
+      const load = smallBtn('Eigene MIDI-Datei laden…', 'MIDI-Datei (.mid / .midi) vom Gerät wählen', () => ui.fileInput?.click(), 'rah-btn rah-chip');
+      const slider = (label, value, onInput) => {
+        const input = el('input', { type: 'range', min: '0', max: '100', step: '1', value: String(Math.round(value * 100)), 'aria-label': label });
+        const out = el('output', { text: `${Math.round(value * 100)} %` });
+        input.addEventListener('input', () => { onInput(input.value / 100); out.textContent = `${input.value} %`; });
+        return el('label', { class: 'rah-slider' }, [el('span', { text: label }), input, out]);
+      };
+      // interpretation of the built-in pieces (persisted)
       ui.perf = {};
       const rows = PERFORMANCE_CONTROLS.map((c) => {
         const input = el('input', { type: 'range', id: `rah-perf-${c.id}`, min: String(c.min), max: String(c.max), step: String(c.step), value: '100', title: c.title, 'aria-label': c.label });
@@ -3506,41 +3689,36 @@ export function initInteraction(ctx) {
         return el('label', { class: 'rah-slider', title: c.title }, [el('span', {}, [c.label, c.lo ? el('small', { text: ` (${c.lo} – ${c.hi})` }) : null]), input, out]);
       });
       const reset = smallBtn('Zurücksetzen', 'Tempo, Freiheit und Artikulation auf 100 %', () => { clearTimeout(recompileTimer); setPerformanceOptions({ ...DEFAULT_OPTIONS }); });
-      ui.interp = el('div', { class: 'rah-interp', id: 'rah-interp', role: 'group', 'aria-label': 'Interpretation' }, [...rows, reset]);
+      // Spielweise: measured timing (after a recording) or the previous hand-written reading
+      const interps = DEMO_PIECES[0].interpretations || [];
+      ui.perf.interpBtns = interps.map(({ id, label }) => {
+        const b = el('button', { type: 'button', 'data-interp': id, 'aria-pressed': perfOpts.interpretation === id ? 'true' : 'false', text: label, title: label });
+        b.addEventListener('click', () => { clearTimeout(recompileTimer); setPerformanceOptions({ interpretation: id }); });
+        return b;
+      });
+      const style = interps.length > 1 ? el('div', { class: 'rah-row', title: 'Gemessen: Zeitgestaltung der Toccata nach einer Aufnahme; Bisherige: die frühere, von Hand geschriebene Interpretation' }, [
+        el('span', { text: 'Spielweise' }), el('div', { class: 'rah-seg', role: 'group', 'aria-label': 'Spielweise' }, ui.perf.interpBtns)]) : null;
+      ui.interp = el('div', { class: 'rah-interp', id: 'rah-interp', role: 'group', 'aria-label': 'Interpretation' }, [style, ...rows, reset]);
       ui.interp.hidden = true;
       ui.interp.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation(); });
-      ui.interpBtn = el('button', { class: 'rah-disclose', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'rah-interp', text: 'Interpretation' });
+      ui.interpBtn = el('button', { class: 'rah-disclose', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'rah-interp', text: 'Interpretation (Toccata)' });
       ui.interpBtn.addEventListener('click', () => {
         const open = ui.interp.hidden;
         ui.interp.hidden = !open;
         ui.interpBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
         syncLayout();
       });
-      ui.plInterp = el('div', { class: 'rah-pl-interp' }, [ui.interpBtn, ui.interp]);
-      ui.player = el('div', { class: 'rah-player rah-glass', role: 'region', 'aria-label': 'Wiedergabe' },
-        [ui.plPP, stopB, el('div', { class: 'rah-pl-title' }, [ui.plTitle, ui.plSub]), ui.plTime, ui.seek, ui.plInterp]);
-      ui.player.hidden = true;
-    }
-    {
-      // play bar
-      ui.pbManualBtns = manualButtons('');
-      const seg = el('div', { class: 'rah-seg', role: 'group', 'aria-label': 'Manual' }, ui.pbManualBtns);
-      const regBtn = smallBtn('Register…', 'Alle Register', () => openSheet('register'), 'rah-btn rah-chip');
-      ui.pbSwell = el('input', { type: 'range', min: '0', max: '100', step: '1', value: '70' });
-      ui.pbSwell.addEventListener('input', () => setSwell(SWELL_BOX_OF_MANUAL[activeManual], ui.pbSwell.value / 100));
-      ui.pbSwellOut = el('output', { text: '70 %' });
-      ui.pbSwellLbl = el('span', { text: 'Schweller' });
-      const sw = el('label', { class: 'rah-pb-swell' }, [ui.pbSwellLbl, ui.pbSwell, ui.pbSwellOut]);
-      ui.oskToggle = el('button', { class: 'rah-btn rah-chip', type: 'button', 'aria-pressed': 'false', title: 'Bildschirm-Tastatur ein / aus' }, [icon('keys'), 'Bildschirm-Tastatur']);
-      ui.oskToggle.addEventListener('click', () => setKeyboardVisible(!play.osk));
-      const end = smallBtn('✕', 'Spielmodus beenden (vorige Ansicht)', () => setPlayMode(false), 'rah-btn rah-chip rah-icon');
-      end.setAttribute('aria-label', 'Spielmodus beenden');
-      ui.playbar = el('div', { class: 'rah-playbar rah-glass', role: 'toolbar', 'aria-label': 'Spielleiste' }, [
-        el('div', { class: 'rah-pb-row' }, [seg]),
-        el('div', { class: 'rah-pb-row rah-pb-more' }, [octaveGroup(), el('span', { class: 'rah-pb-sep' }), ...quickRow('rah-btn rah-chip'), regBtn, el('span', { class: 'rah-pb-sep' }), sw, ui.oskToggle, midiButton('rah-btn rah-chip'), end]),
+      const listenCol = el('section', { class: 'rah-more-col', 'aria-label': 'Hören' }, [
+        el('h3', { class: 'rah-sec-h', text: 'Hören' }),
+        el('div', { class: 'rah-pieces', role: 'group', 'aria-label': 'Stück für ▶' }, [pieceBtn('builtin', shortTitle(DEMO_PIECES[0].title), DEMO_PIECES[0].title), pieceBtn('midi', 'MIDI-Datei', 'Geladene MIDI-Datei'), load]),
+        slider('Lautstärke', audio.getVolume(), (v) => audio.setVolume(v)),
+        slider('Hall', audio.getReverb(), (v) => audio.setReverb(v)),
+        el('div', {}, [ui.interpBtn, ui.interp]),
       ]);
-      ui.playbar.hidden = true;
+      ui.more = el('div', { class: 'rah-more rah-glass', id: 'rah-more', role: 'group', 'aria-label': 'Spielen & Hören: mehr' }, [playCol, listenCol]);
+      ui.more.hidden = true;
       syncPlaySwell();
+      syncPerformanceControls();
     }
     {
       // on-screen keyboard: mini-map (scroll handle) + keys (drag on keys = glissando)
@@ -3577,18 +3755,16 @@ export function initInteraction(ctx) {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); ui.oskKeys.scrollLeft += e.key === 'ArrowRight' ? step : -step; syncOskMap(); }
       });
     }
-    ui.dock.append(ui.legend, ui.player, ui.playbar, ui.osk);
-    ui.dock.hidden = true;
+    ui.dock.append(ui.legend, ui.more, ui.sl, ui.osk);
     if (typeof ResizeObserver === 'function') { try { new ResizeObserver(() => { syncLayout(); syncOskMap(); }).observe(ui.dock); } catch { /* ignore */ } }
 
-    // ---- start card (first run only)
+    // ---- start card (first run only): one button unlocks audio
     {
-      const self = smallBtn('Selbst spielen', 'Kamera an den Spieltisch, Bildschirm-Tastatur', () => { audio.unlock(); dismissStart(); setPlayMode(true); }, 'rah-btn rah-primary');
-      const listen = smallBtn('Zuhören', `${DEMO_PIECES[0].title} abspielen`, () => { audio.unlock(); dismissStart(); playBuiltIn(DEMO_PIECES[0].id); }, 'rah-btn');
+      const go = smallBtn('Orgel starten', 'Klang einschalten und loslegen', () => { audio.unlock(); dismissStart(); }, 'rah-btn rah-big rah-primary');
       ui.start = el('div', { class: 'rah-start rah-glass', role: 'dialog', 'aria-label': 'Orgel starten' }, [
         el('h2', { text: 'Die Orgel der Royal Albert Hall' }),
-        el('p', { text: `${META.counts.numberedStops} Register, ${de(META.totalPipes)} Pfeifen – spiel selbst oder hör Bachs Toccata.` }),
-        el('div', { class: 'rah-row' }, [self, listen]),
+        el('p', { text: 'Tasten anklicken oder antippen – oder ▶ für Bachs Toccata.' }),
+        go,
       ]);
       ui.start.hidden = started;
     }
@@ -3622,13 +3798,15 @@ export function initInteraction(ctx) {
     ui.tip.hidden = true;
 
     for (const id of SHEETS) root.append(ui.sheets.get(id));
-    root.append(ui.dock, ui.appbar, ui.tip, ui.toast, ui.start, fileInput, ui.drop);
+    root.append(ui.dock, ui.pill, ui.appbar, ui.tip, ui.toast, ui.start, fileInput, ui.drop);
     host.append(root);
 
-    window.addEventListener?.('resize', () => { syncDockMode(); tk.labelsDirty = true; });
+    window.addEventListener?.('resize', () => { syncLayout(); tk.labelsDirty = true; });
     syncTechnikUI();
     syncMidi();
-    syncPlayUI();
+    syncPlayer(false, null);
+    syncSeat();
+    syncBar();
     const st = audio.state();
     if (st === 'unavailable') status('Kein Klang – Web Audio ist in diesem Browser nicht verfügbar', { error: true, ms: 6000 });
   }
@@ -3689,7 +3867,7 @@ export function initInteraction(ctx) {
         const b = el('button', { class: 'rah-view', type: 'button', 'data-preset': p.id, title: p.desc, style: p.color ? `--sys:${p.color}` : undefined }, [el('b', { text: p.label }), el('small', { text: p.desc })]);
         b.addEventListener('click', () => {
           const i = p.station ? tk.stations.findIndex((s) => s.id === p.station) : -1;
-          if (i >= 0) { selectStation(i); play.saved = null; } else goToPreset(p.id);
+          if (i >= 0) selectStation(i); else goToPreset(p.id);
           if (isPhone()) closeSheet();
         });
         ui.tkPresetGrid.append(b);
@@ -3767,7 +3945,11 @@ export function initInteraction(ctx) {
     },
     setCaseHidden, isCaseHidden,
     openSheet, closeSheet, toggleSheet, currentSheet: () => currentSheet,
-    setPlayMode, togglePlayMode, isPlayMode: () => play.on, setKeyboardVisible, isKeyboardVisible: () => !!(play.on && play.osk),
+    // Spielleiste: one place for playing and listening (no modes)
+    setConsoleView, toggleConsoleView, isConsoleView: () => !!seat,
+    setKeyboardVisible, isKeyboardVisible: () => bar.osk && !bar.min,
+    setBarMinimised, isBarMinimised: () => bar.min, setMoreOpen, isMoreOpen: () => bar.more,
+    togglePlay, playSelected, selectPiece, selectedPiece: () => selectedPiece,
     playBuiltIn, playMidiBytes, playMidiFile,
     pause: () => demo.pause(), resume: () => demo.resume(), togglePause, seekTo,
     connectMidi, midiStatus,
