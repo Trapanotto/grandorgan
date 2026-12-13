@@ -1,0 +1,18 @@
+# Sechs weitere Prüfrunden
+
+Nach der [ersten Prüfung](review.md) hat der Kritiker die weiterentwickelte Fassung in sechs getrennten Durchgängen anhand des Codes und gezielter Reproduktionen beurteilt. Die Änderungen erfolgten zwischen den Durchgängen. Die Browserprüfung und Hörproben ergänzen die Codeprüfung. Die [Modellgrenzen und Quellen](model.md) bleiben für die Bewertung des Realismus wichtig.
+
+| Runde | Beobachtung | Umsetzung und Nachprüfung |
+|---|---|---|
+| 1 · Spieltisch | Falsche Zuordnung der Great-Gruppen, ungenaue Aufschriften und fehlende Bedienung des Setzers am Manualende. | Great First und Great Second neu gruppiert, Choir Unenclosed und Intervallangaben korrigiert, ADV und BACK mit Speicheranzeige verbunden. Automatischer Abgleich aller 172 Zugpositionen. |
+| 2 · Rundgang | Seitengänge waren schlecht erreichbar. Der Rückweg von der Bank verlor die Blickrichtung. Gedrückte Richtungen konnten beim Ansichtswechsel erhalten bleiben. | Quergang, Kollisionsgrenzen, Rückkehr zur gespeicherten Position und Freigabe der Zeiger. Ein Test geht beide Verbindungen zu drei Längsgängen ab. |
+| 3 · Raum und Klang | Überblendete Laufzeiten löschten bei Bewegung einzelne Frequenzen aus. Extrempositionen konnten ungültige Werte erzeugen. Nachträgliches Umstimmen verschob bereits angeschlagene Glocken. | Kontinuierliche Ausleseposition, begrenzte Verzögerungszeiten, festgehaltene Anschlagfrequenz und angepasste Bassdämpfung. Tests mit einem bewegten 2-kHz-Ton, einem entfernten Hörplatz, Glocken und vollständigem Bach-Ausklang. |
+| 4 · Musikalität | Sieben gedruckte Verzierungen fehlten bei Buxtehude. Francks Schweller sprang an Phrasengrenzen. Ein Sprung zu 20,7 Sekunden konnte im ersten Audioblock die vorige Registrierung verwenden. | Praller und Mordente ergänzt, an den Partiturzeichen ausgerichtete Schwellkurven und vorgezogene Registerwechsel. Der erste Block wertet die exakte Zielzeit aus. Alle Kapitel und vollständigen Aufführungen sind getestet. |
+| 5 · Geometrie und Bewegung | Die Bank verdeckte das Pedal, Finger wechselten bei gehaltenen Tönen, Seile kreuzten verzerrte Schirme und Turmpfeifen hatten dieselbe Körperlänge. | Eigene Pedalkamera vor der Bank, Bindung der Finger bis zum Loslassen, kreisrunde Schirme und versetzte Abhängungen, abgestufte Längen und vertiefte Pfeifenöffnungen. Sichtprüfung im Browser und automatischer Abgleich von Fingersatz und Seilabständen. |
+| 6 · Innenleben und Bedienung | Stützen standen vor Pfeifenachsen. Ein kurzer Tonwechsel konnte einen Mausklick unterbrechen. Der Fokus auf der Checkbox blockierte Pfeiltasten. Kleine Fenster verdeckten den Beginn der Liste. | Deckenaufhängung, stabile Schaltflächen je Pfeifenadresse mit fixierter Liste während des Klicks, korrigierter Tastaturfokus und eigene Scrollfläche. Bei 1280 × 621 Pixeln wurden vier Einträge gleichzeitig angezeigt. Ein 670 ms gehaltener Klick während Francks Prélude holte die Pfeife in die Nahansicht. |
+
+## Wiederholbare Prüfungen
+
+`npm test` führt 36 Tests aus. Die vollständigen Audiodurchläufe verwenden 48 kHz bei Bach und 44,1 kHz bei Franck und Buxtehude. Die Tests prüfen unter anderem Freigabe der Stimmen, Pegel und den Ausklang. `npm run build` prüft die Typen und baut die statische Fassung.
+
+Die Browserprüfung umfasste die deutsche Ich-Perspektive, den Wechsel ins Englische, die Stückauswahl, Pause und Abschnittssprünge, Notenpult, Konzertsaal, Reflektoren, Sitzposition, Hand- und Fußanimation sowie den Wechsel von der Windanlage zum Pfeifengang. Hörproben stammen aus der Browserausgabe von Bach und Franck. Eine messtechnische oder künstlerische Abnahme am Originalinstrument steht aus.
